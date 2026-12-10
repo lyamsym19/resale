@@ -132,7 +132,16 @@ const hnorm = (s) => norm(s).replace(/[^a-z0-9]+/g, ' ').trim();
 const nameKey = (s) => hnorm(s);
 
 /* ------------------------- Champs reconnus ---------------------------- */
+const isParty = (kind) => kind === 'client' || kind === 'supplier';
 function importFields(kind) {
+  if (isParty(kind)) return [
+    { k: 'name', label: 'Nom', req: true, syn: ['nom', 'name', 'raison sociale', 'societe', 'entreprise', 'nom complet', 'nom et prenom', 'nom prenom', kind === 'client' ? 'client' : 'fournisseur', kind === 'client' ? 'nom client' : 'nom fournisseur', 'designation', 'libelle'] },
+    { k: 'phone', label: 'Téléphone', syn: ['telephone', 'tel', 'tél', 'phone', 'mobile', 'portable', 'gsm', 'numero', 'n telephone', 'contact', 'whatsapp'] },
+    { k: 'email', label: 'E-mail', syn: ['email', 'e mail', 'mail', 'courriel', 'adresse mail', 'adresse email'] },
+    { k: 'address', label: 'Adresse', syn: ['adresse', 'address', 'ville', 'wilaya', 'localite', 'commune', 'city'] },
+    { k: 'opening', label: `Solde initial (${PARTY[kind].balLabel.toLowerCase()})`, num: true, syn: ['solde', 'solde initial', 'dette', 'credit', 'creance', 'reste', 'reste a payer', 'montant du', 'du', 'balance', 'ancien solde', 'a recevoir', 'a payer'] },
+    { k: 'notes', label: 'Notes', syn: ['note', 'notes', 'remarque', 'commentaire', 'observation', 'observations', 'nif', 'rc'] },
+  ];
   if (kind === 'products') return [
     { k: 'name', label: 'Désignation', req: true, syn: ['designation', 'nom', 'produit', 'article', 'libelle', 'nom produit', 'nom article', 'name', 'description', 'intitule'] },
     { k: 'ref', label: 'Référence', syn: ['reference', 'ref', 'code', 'code article', 'code produit', 'sku', 'code barre', 'codebarre', 'barcode', 'ean'] },
@@ -207,6 +216,29 @@ function planProducts(table, map, opts) {
     return { line, rec, existing, action: existing ? (opts.existing === 'skip' ? 'skip' : 'update') : 'new' };
   });
   return { kind: 'products', items, errors, warnings };
+}
+function phoneStr(v) {
+  if (typeof v === 'number') { const t = String(Math.round(v)); return t.length === 9 ? '0' + t : t; } // Excel retire le 0 initial
+  return cellStr(v);
+}
+function planParties(kind, table, map, opts) {
+  const P = PARTY[kind], errors = [], warnings = [], byKey = new Map();
+  const get = (r, k) => (map[k] == null || map[k] === '' ? '' : r[map[k]]);
+  table.rows.forEach((r, i) => {
+    const line = i + 2, name = cellStr(get(r, 'name'));
+    const rec = { name, phone: phoneStr(get(r, 'phone')), email: cellStr(get(r, 'email')), address: cellStr(get(r, 'address')), notes: cellStr(get(r, 'notes')) };
+    if (!name) { if (rec.phone || rec.email) errors.push({ line, msg: 'nom manquant' }); return; }
+    const raw = get(r, 'opening');
+    if (raw !== '' && raw != null) { const n = parseNumber(raw); if (Number.isNaN(n)) return errors.push({ line, msg: `solde invalide (« ${cellStr(raw)} »)` }); rec.opening = round2(n); }
+    const key = nameKey(name);
+    if (byKey.has(key)) warnings.push({ line, msg: `« ${name} » apparaît plusieurs fois : la dernière ligne est utilisée` });
+    byKey.set(key, { line, rec });
+  });
+  const items = [...byKey.values()].map(({ line, rec }) => {
+    const existing = db[P.coll].find((x) => nameKey(x.name) === nameKey(rec.name));
+    return { line, rec, existing, action: existing ? (opts.existing === 'skip' ? 'skip' : 'update') : 'new' };
+  });
+  return { kind, items, errors, warnings };
 }
 function parsePaid(raw, total, defaultPaid) {
   const s = hnorm(raw);
@@ -297,7 +329,21 @@ let lastImport = null;
 function applyImport(plan, opts) {
   const batch = { kind: plan.kind, at: Date.now(), created: { products: [], clients: [], suppliers: [], sales: [], purchases: [], transactions: [], adjustments: [] }, updated: [] };
   const now = Date.now();
-  if (plan.kind === 'products') {
+  if (isParty(plan.kind)) {
+    const coll = PARTY[plan.kind].coll;
+    for (const it of plan.items) {
+      const r = it.rec;
+      if (it.action === 'new') {
+        const c = { id: uid(), createdAt: now, name: r.name, phone: r.phone, email: r.email, address: r.address, opening: r.opening ?? 0, notes: r.notes };
+        db[coll].push(c); batch.created[coll].push(c.id);
+      } else if (it.action === 'update') {
+        const c = it.existing;
+        batch.updated.push({ coll, id: c.id, before: structuredClone(c) });
+        for (const k of ['phone', 'email', 'address', 'notes']) if (r[k]) c[k] = r[k];
+        if (r.opening !== undefined) c.opening = r.opening;
+      }
+    }
+  } else if (plan.kind === 'products') {
     const sm = stockMap();
     for (const it of plan.items) {
       const r = it.rec;
@@ -343,15 +389,20 @@ function undoImport() {
   if (usedElsewhere) return toast("Des produits importés ont déjà été utilisés ailleurs : annulation impossible", 'bad');
   if (!confirm("Annuler cet import ? Tout ce qu'il a créé ou modifié sera retiré.")) return;
   for (const coll of Object.keys(c)) { const ids = new Set(c[coll]); if (ids.size) db[coll] = db[coll].filter((x) => !ids.has(x.id)); }
-  for (const u of b.updated) { const i = db.products.findIndex((p) => p.id === u.id); if (i >= 0) db.products[i] = u.before; }
+  for (const u of b.updated) { const coll = u.coll || 'products'; const i = db[coll].findIndex((p) => p.id === u.id); if (i >= 0) db[coll][i] = u.before; }
   lastImport = null;
   closeModal(); commit(); toast('Import annulé');
 }
 
 /* ----------------------------- Interface ------------------------------ */
-const IMPORT_TITLES = { products: 'Importer des produits', sale: 'Importer des ventes', purchase: 'Importer des achats' };
+const IMPORT_TITLES = { client: 'Importer des clients', supplier: 'Importer des fournisseurs', products: 'Importer des produits', sale: 'Importer des ventes', purchase: 'Importer des achats' };
 function importTemplate(kind) {
   const T = {
+    client: [['Nom', 'Téléphone', 'E-mail', 'Adresse', 'Solde initial', 'Notes'],
+      ['Karim Benali', '0661 23 45 67', 'karim@exemple.com', 'Alger', '0', ''],
+      ['Boutique El Amel', '0550 11 22 33', '', 'Blida', '12000', 'Doit 12 000 DA']],
+    supplier: [['Nom', 'Téléphone', 'E-mail', 'Adresse', 'Solde initial', 'Notes'],
+      ['Grossiste Tech Import', '021 45 67 89', 'contact@exemple.com', 'Alger', '0', '']],
     products: [["Désignation", "Référence", "Catégorie", "Unité", "Prix d'achat", "Prix de vente", "Stock", "Stock minimum"],
       ['Smartphone A15', 'SM-A15', 'Téléphonie', 'pcs', '24000', '29500', '5', '2'],
       ['Coque silicone', 'CQ-SIL', 'Accessoires', 'pcs', '200', '600', '40', '10']],
@@ -366,7 +417,7 @@ function importTemplate(kind) {
   const csv = '﻿' + T.map((r) => r.map((c) => (/[;"\n]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c)).join(';')).join('\r\n');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-  a.download = `modele-import-${kind === 'products' ? 'produits' : kind === 'sale' ? 'ventes' : 'achats'}.csv`;
+  a.download = `modele-import-${{ products: 'produits', sale: 'ventes', purchase: 'achats', client: 'clients', supplier: 'fournisseurs' }[kind]}.csv`;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
@@ -375,7 +426,7 @@ function importWizard(kind) {
   openModal({
     title: IMPORT_TITLES[kind], wide: true, readOnly: true,
     body: `<p class="muted small">Fichier <b>Excel (.xlsx)</b> ou <b>CSV</b>, avec une ligne de titres de colonnes. Les colonnes sont reconnues automatiquement et vous pourrez les corriger avant l'import.
-        ${kind === 'products' ? '' : `Une ligne par article : les lignes ayant le même <b>N° de document</b> (ou à défaut la même date et le même ${PARTY[KIND[kind].party].label.toLowerCase()}) forment un${KIND[kind].fem ? 'e' : ''} seul${KIND[kind].fem ? 'e' : ''} ${KIND[kind].label.toLowerCase()}.`}</p>
+        ${!KIND[kind] ? '' : `Une ligne par article : les lignes ayant le même <b>N° de document</b> (ou à défaut la même date et le même ${PARTY[KIND[kind].party].label.toLowerCase()}) forment un${KIND[kind].fem ? 'e' : ''} seul${KIND[kind].fem ? 'e' : ''} ${KIND[kind].label.toLowerCase()}.`}</p>
       <label class="dropzone" id="impDrop">${icon('upload')}<b>Choisir un fichier</b><span class="muted small">ou le glisser ici · .xlsx, .csv</span>
         <input type="file" id="impFile" accept=".xlsx,.xlsm,.csv,.txt,.tsv,.xls" hidden></label>
       <p class="small" style="margin:14px 0 6px"><b>Ou collez des cellules copiées depuis Excel</b> (avec la ligne de titres) :</p>
@@ -398,7 +449,9 @@ function importWizard(kind) {
 function importMapping(kind, table) {
   const fields = importFields(kind), map = autoMap(fields, table.headers);
   const K = KIND[kind];
-  const optsHtml = kind === 'products'
+  const optsHtml = isParty(kind)
+    ? field(`${PARTY[kind].plural} déjà existants (même nom)`, sel('existing', [['update', 'Mettre à jour (téléphone, adresse, solde…)'], ['skip', 'Ne pas modifier']], 'update'), 'full')
+    : kind === 'products'
     ? field('Produits déjà existants (même référence ou même nom)', sel('existing', [['update', 'Mettre à jour (prix, catégorie…)'], ['stock', 'Mettre à jour + corriger le stock (inventaire)'], ['skip', 'Ne pas modifier']], 'update'), 'full')
     : `${field('Portefeuille par défaut des paiements', sel('wallet', walletOpts(), db.wallets[0]?.id))}
        ${field('Sans « montant payé »', sel('defaultPaid', [['none', 'Non payé'], ['all', 'Entièrement payé']], 'none'))}
@@ -424,11 +477,11 @@ function importMapping(kind, table) {
         const m = {}; $$('[data-map]', form).forEach((s) => { if (s.value !== '') m[s.dataset.map] = Number(s.value); });
         const missing = fields.filter((f) => f.req && m[f.k] == null);
         if (missing.length) { plan = null; $('#impPreview', form).innerHTML = `<p class="neg small">Choisissez la colonne : ${missing.map((f) => esc(f.label)).join(', ')}</p>`; return; }
-        plan = kind === 'products' ? planProducts(table, m, opts()) : planDocs(kind, table, m, opts());
+        plan = isParty(kind) ? planParties(kind, table, m, opts()) : kind === 'products' ? planProducts(table, m, opts()) : planDocs(kind, table, m, opts());
         $('#impPreview', form).innerHTML = previewHtml(plan);
-        const n = kind === 'products' ? plan.items.filter((x) => x.action !== 'skip').length : plan.docs.length;
+        const n = plan.items ? plan.items.filter((x) => x.action !== 'skip').length : plan.docs.length;
         const btn = $('button[type=submit]', form);
-        btn.textContent = kind === 'products' ? `Importer ${n} produit(s)` : `Importer ${n} ${(n > 1 ? K.plural : K.label).toLowerCase()}`;
+        btn.textContent = isParty(kind) ? `Importer ${n} ${PARTY[kind].label.toLowerCase()}(s)` : kind === 'products' ? `Importer ${n} produit(s)` : `Importer ${n} ${(n > 1 ? K.plural : K.label).toLowerCase()}`;
         btn.disabled = !n;
       };
       form.addEventListener('change', refresh);
@@ -445,6 +498,16 @@ function importMapping(kind, table) {
 
 function previewHtml(plan) {
   const list = (arr, cls) => arr.length ? `<details class="imp-msgs ${cls}" ${cls === 'bad' ? 'open' : ''}><summary>${arr.length} ${cls === 'bad' ? 'ligne(s) ignorée(s)' : 'remarque(s)'}</summary><ul>${arr.slice(0, 50).map((e) => `<li>Ligne ${e.line} : ${esc(e.msg)}</li>`).join('')}${arr.length > 50 ? `<li>… et ${arr.length - 50} autre(s)</li>` : ''}</ul></details>` : '';
+  if (isParty(plan.kind)) {
+    const c = (a) => plan.items.filter((x) => x.action === a).length, P = PARTY[plan.kind];
+    return `<h3 style="margin-top:16px">Aperçu</h3>
+      <div class="chips"><div class="chip">Nouveaux<b class="pos">${c('new')}</b></div><div class="chip">Mis à jour<b>${c('update')}</b></div><div class="chip">Inchangés<b>${c('skip')}</b></div><div class="chip">Erreurs<b class="${plan.errors.length ? 'neg' : ''}">${plan.errors.length}</b></div></div>
+      ${list(plan.errors, 'bad')}${list(plan.warnings, 'warn')}
+      <div class="table-scroll"><table class="mini-tbl"><thead><tr><th>Nom</th><th>Téléphone</th><th>Adresse</th><th class="num">${esc(P.balLabel)}</th><th></th></tr></thead><tbody>
+      ${plan.items.slice(0, 30).map((x) => `<tr><td>${esc(x.rec.name)}</td><td>${esc(x.rec.phone || '')}</td><td>${esc(x.rec.address || '')}</td><td class="num">${x.rec.opening !== undefined ? money(x.rec.opening) : '—'}</td>
+        <td>${x.action === 'new' ? '<span class="badge ok">nouveau</span>' : x.action === 'update' ? '<span class="badge info">mise à jour</span>' : '<span class="badge">inchangé</span>'}</td></tr>`).join('')}
+      </tbody></table></div>${plan.items.length > 30 ? `<p class="hint">… et ${plan.items.length - 30} autre(s)</p>` : ''}`;
+  }
   if (plan.kind === 'products') {
     const c = (a) => plan.items.filter((x) => x.action === a).length;
     const stockNote = plan.items.some((x) => x.action === 'update' && x.rec.initialStock !== undefined);
@@ -470,17 +533,18 @@ function previewHtml(plan) {
 }
 
 function importSummary(kind, plan, b) {
-  const K = KIND[kind], c = b.created;
-  const route = kind === 'products' ? 'products' : K.route;
-  const rows = kind === 'products'
+  const K = KIND[kind], c = b.created, P = PARTY[kind];
+  const route = P ? P.route : kind === 'products' ? 'products' : K.route;
+  const rows = P ? [[`${P.plural} créés`, c[P.coll].length], [`${P.plural} mis à jour`, b.updated.length]]
+    : kind === 'products'
     ? [['Produits créés', c.products.length], ['Produits mis à jour', b.updated.length], ['Corrections de stock', c.adjustments.length]]
     : [[K.plural, c[K.coll].length], ['Paiements enregistrés', c.transactions.length], ['Produits créés', c.products.length], [`${PARTY[K.party].plural} créés`, c[PARTY[K.party].coll].length]];
   openModal({
     title: 'Import terminé', readOnly: true,
     body: `<div class="chips">${rows.map(([l, n]) => `<div class="chip">${l}<b>${n}</b></div>`).join('')}</div>
       ${plan.errors.length ? `<p class="small neg">${plan.errors.length} ligne(s) ignorée(s) à cause d'erreurs.</p>` : ''}
-      <p class="small">Tout ce qui a été importé est modifiable normalement (bouton ✎ dans la liste). ${kind !== 'products' ? `Le numéro d'origine est conservé dans la note (« Réf. import »), ce qui évite d'importer deux fois le même document.` : ''}</p>`,
-    footExtra: `<button type="button" class="btn primary" data-action="importGo" data-href="#/${route}">Voir ${kind === 'products' ? 'les produits' : `les ${K.plural.toLowerCase()}`}</button>
+      <p class="small">Tout ce qui a été importé est modifiable normalement (bouton ✎ dans la liste). ${K ? `Le numéro d'origine est conservé dans la note (« Réf. import »), ce qui évite d'importer deux fois le même document.` : ''}</p>`,
+    footExtra: `<button type="button" class="btn primary" data-action="importGo" data-href="#/${route}">Voir ${P ? `les ${P.plural.toLowerCase()}` : kind === 'products' ? 'les produits' : `les ${K.plural.toLowerCase()}`}</button>
       <button type="button" class="btn danger" data-action="undoImport">Annuler l'import</button>`,
   });
 }

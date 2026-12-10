@@ -918,7 +918,7 @@ function viewParties(type) {
   const list = () => {
     const q = norm(ui.cq[type]), onlyDue = ui.cb?.[type] === 'due';
     const all = db[P.coll];
-    if (!all.length) return empty(type === 'client' ? 'users' : 'factory', `Aucun ${P.label.toLowerCase()} pour le moment.`, `<button class="btn primary" data-action="editParty" data-type="${type}">${icon('plus')} Ajouter un ${P.label.toLowerCase()}</button>`);
+    if (!all.length) return empty(type === 'client' ? 'users' : 'factory', `Aucun ${P.label.toLowerCase()} pour le moment.`, `<button class="btn primary" data-action="editParty" data-type="${type}">${icon('plus')} Ajouter un ${P.label.toLowerCase()}</button> <button class="btn" data-action="importOpen" data-kind="${type}">${icon('upload')} Importer une liste</button>`);
     let totBal = 0;
     const rows = all.filter((c) => !q || norm(`${c.name} ${c.phone} ${c.email} ${c.address}`).includes(q))
       .map((c) => ({ c, bal: partyBalance(type, c.id), docs: db[K.coll].filter((d) => d.partyId === c.id) }))
@@ -936,7 +936,7 @@ function viewParties(type) {
     const foot = `<tfoot><tr>${td('', `${rows.length} ${P.label.toLowerCase()}(s)`, 'td-main')}${td('', '')}${td('', '')}${td(`Total ${P.balLabel.toLowerCase()}`, money(totBal), 'num')}${td('', '')}</tr></tfoot>`;
     return table(['Nom', 'Téléphone', `${K.plural}#`, `${P.balLabel}#`, ''], trs, foot);
   };
-  return { title: P.plural, html, list, actions: `<button class="btn primary" data-action="editParty" data-type="${type}">${icon('plus')}<span class="lbl">${P.label}</span></button>` };
+  return { title: P.plural, html, list, actions: `<button class="btn" data-action="importOpen" data-kind="${type}" title="Importer depuis Excel / CSV">${icon('upload')}<span class="lbl">Importer</span></button><button class="btn primary" data-action="editParty" data-type="${type}">${icon('plus')}<span class="lbl">${P.label}</span></button>` };
 }
 
 // Source de recherche clients / fournisseurs, avec création rapide par le nom
