@@ -1,5 +1,5 @@
 // Network-first service worker: always fresh when online, works offline from cache.
-const CACHE = 'resale-v6';
+const CACHE = 'resale-v7';
 const ASSETS = ['./', './index.html', './styles.css', './app.js', './import.js', './config.js', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', (e) => {

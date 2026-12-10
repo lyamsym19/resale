@@ -299,7 +299,7 @@ function openModal({ title, body, submitLabel = 'Enregistrer', onSubmit, onMount
     </div></form>`;
   modal.classList.toggle('wide', wide);
   const form = $('form', modal);
-  $$('[data-close]', modal).forEach((b) => (b.onclick = closeModal));
+  $$('[data-close]', modal).forEach((b) => (b.onclick = () => closeModal()));
   form.onsubmit = (e) => {
     e.preventDefault();
     if (readOnly) return closeModal();
@@ -308,11 +308,25 @@ function openModal({ title, body, submitLabel = 'Enregistrer', onSubmit, onMount
     if (onSubmit && onSubmit(data, form) === false) return;
     closeModal();
   };
-  if (!modal.open) modal.showModal();
+  if (!modal.open) { modal.showModal(); history.pushState({ resaleModal: true }, ''); } // le bouton Retour d'Android ferme la fenêtre
   onMount && onMount(form);
   if (matchMedia('(min-width: 701px)').matches) $('input:not([type=hidden]):not([readonly]), select, textarea', $('.modal-body', modal))?.focus();
 }
-function closeModal() { if (modal.open) modal.close(); modal.innerHTML = ''; }
+function closeModal(fromBack) {
+  if (modal.open) modal.close();
+  modal.innerHTML = '';
+  if (!fromBack && !modalBackPending && history.state?.resaleModal) { modalBackPending = true; history.back(); }
+}
+let modalBackPending = false, pendingHash = null;
+window.addEventListener('popstate', () => {
+  document.body.classList.remove('menu-open');
+  if (modalBackPending) { // retour déclenché par closeModal : on applique la navigation demandée entre-temps
+    modalBackPending = false;
+    if (pendingHash) { const h = pendingHash; pendingHash = null; go(h); }
+    return;
+  }
+  if (modal.open) closeModal(true);
+});
 modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
 modal.addEventListener('cancel', (e) => { e.preventDefault(); closeModal(); });
 
@@ -340,7 +354,7 @@ const ROUTES = {
   treasury: viewTreasury,
   settings: viewSettings,
 };
-let current = null;
+let current = null, lastRouteKey = '';
 
 function buildChrome() {
   $('#nav').innerHTML = NAV.map(([r, l, i], k) => `${r === 'treasury' ? '<div class="sep"></div>' : ''}<a href="#/${r}" data-route="${r}">${icon(i)}<span>${l}</span></a>`).join('');
@@ -357,6 +371,8 @@ function render() {
   $('#pageTitle').textContent = v.title;
   $('#topActions').innerHTML = v.actions || '';
   $('#view').innerHTML = v.html;
+  const routeKey = `${r}/${param || ''}`;
+  if (routeKey !== lastRouteKey) { lastRouteKey = routeKey; window.scrollTo(0, 0); }
   $('#companyName').textContent = db.settings.company || '';
   current = v;
   refreshList();
@@ -365,7 +381,7 @@ function render() {
   document.body.classList.remove('menu-open');
 }
 function refreshList() { if (current?.list) { const el = $('#list'); if (el) el.innerHTML = current.list(); } }
-function go(hash) { if (location.hash === hash) render(); else location.hash = hash; }
+function go(hash) { if (modalBackPending) { pendingHash = hash; return; } if (location.hash === hash) render(); else location.hash = hash; }
 
 /* ============================== VUES ================================== */
 
@@ -1072,7 +1088,7 @@ function viewTreasury() {
       <button class="card wallet add" data-action="editWallet">${icon('plus')} Portefeuille</button>
     </div>
     <div class="chips"><div class="chip">Solde total<b>${money(total)}</b></div></div>
-    <div class="quick" style="grid-template-columns:repeat(3,1fr)">
+    <div class="quick quick-3">
       <button class="btn ok" data-action="newTx" data-type="in">${icon('in')} Encaissement</button>
       <button class="btn danger" data-action="newTx" data-type="out">${icon('out')} Décaissement</button>
       <button class="btn" data-action="newTx" data-type="transfer">${icon('swap')} Transfert</button>
@@ -1738,7 +1754,7 @@ document.addEventListener('click', (e) => {
   fn(el.dataset, el, e);
 });
 // Liens à l'intérieur de la modale : fermer avant de naviguer
-modal.addEventListener('click', (e) => { const a = e.target.closest('a[href^="#/"]'); if (a) closeModal(); });
+modal.addEventListener('click', (e) => { const a = e.target.closest('a[href^="#/"]'); if (a) { e.preventDefault(); closeModal(); go(a.getAttribute('href')); } });
 
 function setFilter(el) {
   const path = el.dataset.filter.split('.');
@@ -1769,7 +1785,7 @@ document.addEventListener('submit', async (e) => {
   commit(); toast('Paramètres enregistrés');
 });
 
-window.addEventListener('hashchange', () => { closeModal(); render(); });
+window.addEventListener('hashchange', () => { closeModal(true); render(); });
 window.addEventListener('storage', (e) => {
   if (e.key === KEY) { db = loadDb(); render(); }
   if (e.key === SYNC_KEY) { sync = loadSync(); setSyncState(syncOn() ? (pendingCount() ? 'pending' : 'ok') : 'off'); }
