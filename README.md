@@ -59,7 +59,7 @@ Hébergez `server.js` sur une machine accessible (VPS, Render, Railway, Fly.io�
 - **Dépenses** : catégories et sous-catégories modifiables (loyer, salaires, transport…), répartition par catégorie, enregistrées comme décaissements ; bénéfice net du mois au tableau de bord.
 - **Verrouillage** : code PIN ou mot de passe à l'ouverture et après inactivité (réglage par appareil).
 - **Apparence** : thème automatique / clair / sombre et couleur d'accent.
-- **Sauvegardes** : téléchargement ou envoi d'un fichier, restauration, copies automatiques quotidiennes sur l'appareil.
+- **Sauvegardes** : téléchargement ou envoi d'un fichier, restauration, copies automatiques quotidiennes sur l'appareil **et** dans Google Drive (dossier « ReSale - Sauvegardes », 30 jours).
 - **Clients / Fournisseurs** : solde, relevé de compte, règlement réparti automatiquement sur les documents non soldés.
 - **Trésorerie** : portefeuilles (caisse, banque, mobile…), encaissements, décaissements, transferts, filtres.
 - **Tableau de bord** : CA, marge brute, achats, flux du mois, créances, dettes, valeur du stock.

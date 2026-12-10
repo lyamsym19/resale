@@ -1381,7 +1381,8 @@ async function syncServer(sent) {
 const DRIVE = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UP = 'https://www.googleapis.com/upload/drive/v3';
 const DRIVE_FILE = 'resale-data.json';
-const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata openid email';
+// drive.appdata : données synchronisées (dossier caché) · drive.file : sauvegardes visibles créées par ReSale (aucun autre fichier)
+const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata https://www.googleapis.com/auth/drive.file openid email';
 const GKEY = 'resale-gtoken';
 let gToken = (() => { try { return JSON.parse(localStorage.getItem(GKEY)); } catch { return null; } })();
 const tokenValid = () => !!gToken && gToken.exp > Date.now() + 60e3;
@@ -1404,7 +1405,7 @@ function requestDriveToken(prompt = '') {
     tokenClient.callback = (resp) => {
       if (resp.error) return reject(new Error(resp.error_description || resp.error));
       if (!google.accounts.oauth2.hasGrantedAllScopes(resp, 'https://www.googleapis.com/auth/drive.appdata')) return reject(new Error("Autorisez l'accès à Google Drive pour synchroniser"));
-      gToken = { access: resp.access_token, exp: Date.now() + (Number(resp.expires_in) || 3600) * 1000 };
+      gToken = { access: resp.access_token, exp: Date.now() + (Number(resp.expires_in) || 3600) * 1000, scope: resp.scope || '' };
       localStorage.setItem(GKEY, JSON.stringify(gToken));
       resolve(gToken);
     };

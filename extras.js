@@ -411,9 +411,11 @@ const bkGet = (id) => bkTx('readonly', (st) => st.get(id));
 const recordCount = (d = db) => COLLS.reduce((n, c) => n + (c === 'expenseCats' ? 0 : (d[c]?.length || 0)), 0);
 const dbCounts = (d = db) => ({ products: d.products.length, clients: d.clients.length, suppliers: d.suppliers.length, sales: d.sales.length, purchases: d.purchases.length, transactions: d.transactions.length });
 async function snapshotNow(reason) {
-  if (!window.indexedDB || !recordCount()) return;
+  if (!recordCount()) return;
+  const data = JSON.stringify(db);
+  if (reason !== 'auto' && reason !== 'manual' && driveBkState() === 'ok') await driveBackup(reason, data).catch((e) => console.warn(e));
+  if (!window.indexedDB) return;
   try {
-    const data = JSON.stringify(db);
     await bkTx('readwrite', (st) => st.put({ id: Date.now(), date: today(), reason, size: data.length, counts: dbCounts(), data }));
     const all = (await bkAll()).sort((a, b) => b.id - a.id);
     const autos = all.filter((b) => b.reason === 'auto'), others = all.filter((b) => b.reason !== 'auto');
@@ -422,18 +424,20 @@ async function snapshotNow(reason) {
   } catch (e) { console.warn('Sauvegarde automatique impossible', e); }
 }
 async function autoBackup() {
-  if (locked || !window.indexedDB || !recordCount()) return;
+  if (locked || !recordCount()) return;
+  if (!window.indexedDB) return autoDriveBackup();
   try {
     const all = await bkAll();
     if (!all.some((b) => b.reason === 'auto' && b.date === today())) await snapshotNow('auto');
   } catch (e) { console.warn(e); }
+  autoDriveBackup();
 }
 const BK_REASONS = { auto: 'Copie quotidienne', restore: 'Avant restauration', reset: 'Avant effacement', demo: 'Avant chargement de la démo', manual: 'Copie manuelle' };
 const fmtSize = (n) => (n > 1e6 ? `${(n / 1e6).toFixed(1)} Mo` : `${Math.max(1, Math.round(n / 1e3))} Ko`);
 const fmtWhen = (ms) => new Date(ms).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 function backupCard(counts) {
   const last = prefs.lastExport;
-  setTimeout(fillBackupList, 0);
+  setTimeout(() => { fillBackupList(); fillDriveBackupList(); }, 0);
   return `<div class="card"><h3>Sauvegardes</h3>
     <p class="small">${counts}</p>
     <p class="small">Dernière sauvegarde téléchargée : <b>${last ? fmtWhen(last) : 'jamais'}</b></p>
@@ -448,6 +452,9 @@ function backupCard(counts) {
     <div class="actions-row">
       <button class="btn" data-action="backupNow">${icon('archive')} Créer une copie maintenant</button>
     </div>
+    <h4 style="margin:18px 0 4px">Copies sur Google Drive</h4>
+    <p class="hint" style="margin-top:0">Une copie par jour dans le dossier « ${BK_FOLDER} » de votre Drive (${BK_DRIVE_KEEP} derniers jours), plus une copie avant chaque restauration ou effacement. Récupérables même si l'appareil est perdu.</p>
+    <div id="bkDrive"></div>
   </div>
   <div class="card"><h3>Données</h3>
     <div class="actions-row">
@@ -524,6 +531,81 @@ function backupBanner() {
     <button class="btn primary" data-action="exportData">Télécharger</button><button class="btn ghost" data-action="snoozeBackup">Plus tard</button></div>`;
 }
 
+/* ------------------- Copies de sauvegarde dans Google Drive ------------------- */
+/* Dossier visible « ReSale - Sauvegardes » dans « Mon Drive ». Avec l'autorisation
+   drive.file, ReSale ne voit que les fichiers qu'il a lui-même créés. */
+const BK_FOLDER = 'ReSale - Sauvegardes', BK_DRIVE_KEEP = 30, FOLDER_MIME = 'application/vnd.google-apps.folder';
+const driveBkScope = () => (gToken?.scope || '').includes('auth/drive.file');
+function driveBkState() {
+  if (sync.mode !== 'drive') return 'off';
+  if (!tokenValid()) return 'auth';
+  if (!driveBkScope()) return 'scope';
+  return 'ok';
+}
+let bkFolderId = null;
+async function driveBkFolder() {
+  if (bkFolderId) return bkFolderId;
+  const q = encodeURIComponent(`name='${BK_FOLDER}' and mimeType='${FOLDER_MIME}' and trashed=false`);
+  const j = await (await gfetch(`${DRIVE}/files?q=${q}&orderBy=createdTime&pageSize=5&fields=files(id)`)).json();
+  if (j.files?.length) return (bkFolderId = j.files[0].id);
+  const r = await (await gfetch(`${DRIVE}/files?fields=id`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: BK_FOLDER, mimeType: FOLDER_MIME }) })).json();
+  return (bkFolderId = r.id);
+}
+async function driveBkList() {
+  const folder = await driveBkFolder();
+  const q = encodeURIComponent(`'${folder}' in parents and trashed=false`);
+  const j = await (await gfetch(`${DRIVE}/files?q=${q}&orderBy=createdTime desc&pageSize=200&fields=files(id,name,size,createdTime,appProperties)`)).json();
+  return j.files || [];
+}
+async function driveBackup(reason, dataStr = JSON.stringify(db)) {
+  const folder = await driveBkFolder();
+  const now = Date.now(), file = backupFile(dataStr, now);
+  const meta = { name: file.name, parents: [folder], mimeType: 'application/json', appProperties: { app: 'ReSale', reason, date: today(), counts: JSON.stringify(dbCounts(JSON.parse(dataStr))) } };
+  const b = `resalebk${now}`;
+  const body = `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${b}\r\nContent-Type: application/json\r\n\r\n${dataStr}\r\n--${b}--`;
+  await gfetch(`${DRIVE_UP}/files?uploadType=multipart&fields=id`, { method: 'POST', headers: { 'Content-Type': `multipart/related; boundary=${b}` }, body });
+  prefs.lastDriveBk = now; savePrefs();
+  // On garde les 30 dernières copies quotidiennes (les copies « avant restauration » etc. restent)
+  const autos = (await driveBkList()).filter((f) => f.appProperties?.reason === 'auto');
+  for (const f of autos.slice(BK_DRIVE_KEEP)) await gfetch(`${DRIVE}/files/${f.id}`, { method: 'DELETE' }).catch(() => {});
+}
+let driveBkBusy = false;
+async function autoDriveBackup() {
+  if (driveBkBusy || locked || driveBkState() !== 'ok' || !recordCount() || prefs.lastDriveBkDate === today()) return;
+  driveBkBusy = true;
+  try {
+    const folder = await driveBkFolder();
+    // Une seule copie par jour, quel que soit l'appareil qui la fait
+    const q = encodeURIComponent(`'${folder}' in parents and trashed=false and appProperties has { key='date' and value='${today()}' } and appProperties has { key='reason' and value='auto' }`);
+    const j = await (await gfetch(`${DRIVE}/files?q=${q}&pageSize=1&fields=files(id)`)).json();
+    if (!j.files?.length) await driveBackup('auto');
+    prefs.lastDriveBkDate = today(); savePrefs();
+  } catch (e) {
+    if (e.status === 403) { gToken.scope = (gToken.scope || '').replace(/\S*auth\/drive\.file/, ''); }
+    console.warn('Copie Drive impossible', e);
+  } finally { driveBkBusy = false; }
+}
+async function fillDriveBackupList() {
+  const el = $('#bkDrive'); if (!el) return;
+  const st = driveBkState();
+  if (st === 'off') { el.innerHTML = `<p class="muted small">Connectez Google Drive (carte « Synchronisation » ci-dessus) pour garder aussi des copies dans votre Drive.</p>`; return; }
+  if (st === 'auth') { el.innerHTML = `<p class="small">Autorisation Google expirée : <button class="btn" data-action="driveBkAuth">Renouveler</button></p>`; return; }
+  if (st === 'scope') { el.innerHTML = `<p class="small">Autorisez ReSale à créer ses sauvegardes dans votre Drive (il ne verra aucun autre fichier).</p><button class="btn primary" data-action="driveBkAuth">Autoriser les sauvegardes Drive</button>`; return; }
+  el.innerHTML = '<p class="muted small">Chargement…</p>';
+  try {
+    const files = await driveBkList();
+    if (!$('#bkDrive')) return;
+    const REASONS = { ...BK_REASONS, auto: 'Copie quotidienne' };
+    el.innerHTML = `${files.length ? `<div class="list backup-list">${files.slice(0, 40).map((f) => { let c = {}; try { c = JSON.parse(f.appProperties?.counts || '{}'); } catch {}
+      return `<div class="list-item"><span class="grow"><b>${fmtWhen(Date.parse(f.createdTime))}</b> <span class="muted small">· ${REASONS[f.appProperties?.reason] || 'Copie'}</span><br>
+        <span class="muted small">${c.products ?? '?'} produits · ${c.sales ?? '?'} ventes · ${c.transactions ?? '?'} mouvements · ${fmtSize(Number(f.size) || 0)}</span></span>
+        <button class="btn" data-action="restoreDriveBackup" data-id="${f.id}" data-when="${Date.parse(f.createdTime)}">Restaurer</button></div>`; }).join('')}</div>`
+      : '<p class="muted small">Aucune copie dans Drive pour le moment.</p>'}
+      <div class="actions-row"><button class="btn" data-action="driveBackupNow">${icon('upload')} Copier dans Drive maintenant</button>
+      ${bkFolderId ? `<a class="btn ghost" href="https://drive.google.com/drive/folders/${bkFolderId}" target="_blank" rel="noopener">Ouvrir le dossier dans Drive</a>` : ''}</div>`;
+  } catch (e) { el.innerHTML = `<p class="small neg">${esc(e.message)}</p>`; }
+}
+
 /* ------------------------------ Paramètres ------------------------------ */
 function settingsExtras(counts) { return appearanceCard() + securityCard() + backupCard(counts); }
 
@@ -544,6 +626,18 @@ Object.assign(ACTIONS, {
   backupNow: async () => { await snapshotNow('manual'); toast('Copie créée'); fillBackupList(); },
   downloadBackup: async (d) => { const b = await bkGet(Number(d.id)); if (b) downloadFile(backupFile(b.data, b.id)); },
   restoreBackup: async (d) => { const b = await bkGet(Number(d.id)); if (b) restoreData(JSON.parse(b.data), `la copie du ${fmtWhen(b.id)}`); },
+  driveBkAuth: async () => {
+    try { await requestDriveToken(''); setSyncState('ok'); scheduleSync(100); await autoDriveBackup(); fillDriveBackupList(); }
+    catch (e) { toast(e.message, 'bad'); }
+  },
+  driveBackupNow: async (d, el) => {
+    try { toast('Copie vers Google Drive…'); await driveBackup('manual'); toast('Copie enregistrée dans Google Drive'); fillDriveBackupList(); }
+    catch (e) { toast(e.message, 'bad'); }
+  },
+  restoreDriveBackup: async (d) => {
+    try { const data = await (await gfetch(`${DRIVE}/files/${d.id}?alt=media`)).json(); restoreData(data, `la copie Drive du ${fmtWhen(Number(d.when))}`); }
+    catch (e) { toast(e.message, 'bad'); }
+  },
   snoozeBackup: () => { prefs.bannerSnooze = Date.now() + 7 * 864e5; savePrefs(); render(); },
   loadDemo: async () => { await snapshotNow('demo'); origLoadDemo(); migrateExpenses(); },
   resetData: async () => { await snapshotNow('reset'); origReset(); },
@@ -556,3 +650,4 @@ startApp();
 initLock();
 setTimeout(autoBackup, 5000);
 setInterval(autoBackup, 30 * 60000);
+setInterval(autoDriveBackup, 2 * 60000); // rapide : ne fait rien si la copie du jour existe déjà
