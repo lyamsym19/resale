@@ -49,11 +49,32 @@ const ICONS = {
   more: 'M5 12h.01M12 12h.01M19 12h.01',
   download: 'M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3',
   upload: 'M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M17 8l-5-5-5 5M12 3v12',
+  receipt: 'M4 2v20l3-2 3 2 3-2 3 2 3-2 1 .7V2l-1 .7-3-2-3 2-3-2-3 2-3-2zM8 7h8M8 11h8M8 15h5',
+  lock: 'M5 11h14v10H5zM8 11V7a4 4 0 018 0v4',
+  sun: 'M12 17a5 5 0 100-10 5 5 0 000 10zM12 1v2M12 21v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M1 12h2M21 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4',
+  moon: 'M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z',
+  auto: 'M12 2a10 10 0 100 20V2z M12 2a10 10 0 010 20',
+  archive: 'M21 8v13H3V8M1 3h22v5H1zM10 12h4',
 };
 const icon = (n) => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICONS[n]}"/></svg>`;
 
 /* ------------------------------ Données ------------------------------ */
 const KEY = 'resale-db-v1';
+// Catégories de dépenses par défaut (id fixes : pas de doublon entre appareils synchronisés)
+const DEFAULT_EXPENSE_CATS = [
+  ['loyer', 'Loyer', ['Magasin', 'Dépôt']],
+  ['salaires', 'Salaires', ['Salaires', 'Primes', 'Charges sociales']],
+  ['transport', 'Transport', ['Carburant', 'Livraison', 'Déplacements']],
+  ['energie', 'Électricité / Eau', ['Électricité', 'Eau', 'Gaz']],
+  ['telecom', 'Télécom & Internet', ['Internet', 'Téléphone']],
+  ['taxes', 'Taxes & impôts', ['Impôts', 'Taxes', 'Timbres']],
+  ['fournitures', 'Fournitures', ['Emballages', 'Papeterie', 'Nettoyage']],
+  ['entretien', 'Entretien & réparations', []],
+  ['marketing', 'Marketing', ['Publicité', 'Réseaux sociaux']],
+  ['banque', 'Frais bancaires', []],
+  ['divers', 'Divers', []],
+].flatMap(([k, name, subs], i) => [{ id: `ec-${k}`, name, parentId: '', order: i },
+  ...subs.map((n, j) => ({ id: `ec-${k}-${j + 1}`, name: n, parentId: `ec-${k}`, order: j }))]);
 const emptyDb = () => ({
   v: 1,
   settings: { company: 'Ma Boutique', currency: 'DA', address: '', phone: '', email: '', taxId: '' },
@@ -62,6 +83,7 @@ const emptyDb = () => ({
   wallets: [{ id: 'w-main', name: 'Caisse principale', type: 'cash', initial: 0 }],
   purchases: [], sales: [], transactions: [],
   adjustments: [], // ajustements de stock (inventaire, casse, perte…)
+  expenseCats: structuredClone(DEFAULT_EXPENSE_CATS), // catégories (parentId vide) et sous-catégories de dépenses
   seq: { sale: 0, purchase: 0 },
 });
 function loadDb() {
@@ -340,6 +362,7 @@ const NAV = [
   ['clients', 'Clients', 'users'],
   ['suppliers', 'Fournisseurs', 'factory'],
   ['treasury', 'Trésorerie', 'wallet'],
+  ['expenses', 'Dépenses', 'receipt'],
   ['settings', 'Paramètres', 'settings'],
 ];
 const BOTTOM = [['dashboard', 'Accueil', 'home'], ['sales', 'Ventes', 'cart'], ['purchases', 'Achats', 'truck'], ['treasury', 'Trésorerie', 'wallet']];
@@ -352,6 +375,7 @@ const ROUTES = {
   clients: (id) => (id ? viewParty('client', id) : viewParties('client')),
   suppliers: (id) => (id ? viewParty('supplier', id) : viewParties('supplier')),
   treasury: viewTreasury,
+  expenses: () => viewExpenses(), // extras.js
   settings: viewSettings,
 };
 let current = null, lastRouteKey = '';
@@ -401,6 +425,7 @@ function viewDashboard() {
   const low = db.products.filter((p) => sm[p.id] <= num(p.minStock)).sort((a, b) => sm[a.id] - sm[b.id]);
   const encM = sum(txM.filter((t) => t.type === 'in'), (t) => num(t.amount));
   const decM = sum(txM.filter((t) => t.type === 'out'), (t) => num(t.amount));
+  const depM = sum(txM.filter((t) => t.type === 'out' && t.expCat), (t) => num(t.amount));
   const kpi = (label, value, sub = '', cls = '') => `<div class="card kpi ${cls}"><div class="label">${label}</div><div class="value">${value}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</div>`;
   const recentTx = [...db.transactions].sort(sortDesc).slice(0, 8);
   const recentSales = [...db.sales].sort(sortDesc).slice(0, 6);
@@ -410,8 +435,9 @@ function viewDashboard() {
       <button class="btn primary" data-action="newDoc" data-kind="sale">${icon('cart')} Nouvelle vente</button>
       <button class="btn" data-action="newDoc" data-kind="purchase">${icon('truck')} Nouvel achat</button>
       <button class="btn ok" data-action="newTx" data-type="in">${icon('in')} Encaissement</button>
-      <button class="btn danger" data-action="newTx" data-type="out">${icon('out')} Décaissement</button>
+      <button class="btn danger" data-action="newExpense">${icon('receipt')} Dépense</button>
     </div>
+    ${backupBanner()}
     <div class="grid kpis">
       ${kpi('Trésorerie totale', money(treso), `${db.wallets.length} portefeuille(s)`, 'accent')}
       ${kpi(`Ventes — ${monthLabel}`, money(ca), `${salesM.length} vente(s)`)}
@@ -421,6 +447,8 @@ function viewDashboard() {
       ${kpi('Dettes fournisseurs', money(dettes), 'Reste à payer')}
       ${kpi('Flux du mois', `<span class="${encM - decM < 0 ? 'neg' : 'pos'}">${money(encM - decM)}</span>`, `+${moneyTxt(encM)} / −${moneyTxt(decM)}`)}
       ${kpi('Valeur du stock', money(stockVal), `${db.products.length} produit(s), au prix d'achat`)}
+      ${kpi('Dépenses du mois', `<a href="#/expenses" class="neg">${money(depM)}</a>`, 'Loyer, salaires, charges…')}
+      ${kpi('Bénéfice net du mois', `<span class="${marge - depM < 0 ? 'neg' : 'pos'}">${money(marge - depM)}</span>`, 'Marge brute − dépenses')}
     </div>
     <div class="grid-2">
       <div class="card">
@@ -1161,7 +1189,7 @@ function txForm(type, id, preset = {}) {
       ${field('Montant *', numInp('amount', d.amount, 'min="0.01" required'))}
       ${field('Date', inp('date', d.date, 'type="date" required'))}
       ${field('Portefeuille *', sel('walletId', walletOpts(), d.walletId))}
-      ${field('Catégorie', inp('category', d.category, `list="catL" autocomplete="off" ${linked ? 'readonly' : ''}`) + `<datalist id="catL">${CATS[type].map((c) => `<option value="${esc(c)}">`).join('')}</datalist>`)}
+      ${field('Catégorie', inp('category', d.category, `list="catL" autocomplete="off" ${linked ? 'readonly' : ''}`) + `<datalist id="catL">${(type === 'out' ? [...new Set([...expenseTopCats().map((c) => c.name), ...CATS.out])] : CATS[type]).map((c) => `<option value="${esc(c)}">`).join('')}</datalist>`)}
       ${field('Tiers (client ou fournisseur)', combo({ name: 'party', src: 'tiers', value: pv, placeholder: 'Rechercher un client ou un fournisseur…', disabled: !!linked }), 'full')}
       ${field('Libellé / note', inp('note', d.note), 'full')}</div>`;
   }
@@ -1177,6 +1205,7 @@ function txForm(type, id, preset = {}) {
         Object.assign(rec, { toWalletId: f.toWalletId, category: 'Transfert' });
       } else {
         rec.category = f.category;
+        if (type === 'out' && !linked) { const ec = matchExpenseCat(f.category); rec.expCat = ec?.id || ''; if (!ec) rec.expSub = ''; }
         if (!linked) { const [pt = '', pid = ''] = (f.party || '').split(':'); rec.partyType = pt; rec.partyId = pid; }
       }
       if (t) Object.assign(t, rec); else addTx({ type, ...rec });
@@ -1215,7 +1244,7 @@ function walletForm(id) {
    ou « server » (serveur ReSale, server.js). */
 const CFG = window.RESALE_CONFIG || {};
 const SYNC_KEY = 'resale-sync-v1';
-const COLLS = ['products', 'suppliers', 'clients', 'wallets', 'purchases', 'sales', 'transactions', 'adjustments'];
+const COLLS = ['products', 'suppliers', 'clients', 'wallets', 'purchases', 'sales', 'transactions', 'adjustments', 'expenseCats'];
 const syncDefault = () => ({ mode: '', url: '', token: '', user: '', rev: 0, dbId: '', fileId: '', driveVersion: '', pending: {}, shadow: {}, lastSync: 0 });
 function loadSync() {
   try {
@@ -1593,19 +1622,9 @@ function viewSettings() {
       </div>
       <button class="btn primary" type="submit">Enregistrer</button>
     </form>
-    <div class="card">
-      <h3>Données</h3>
-      <p class="muted small">Les données sont enregistrées <b>sur cet appareil</b> (dans le navigateur). Exportez régulièrement une sauvegarde, et utilisez l'import pour transférer vos données entre le téléphone et le PC.</p>
-      <p class="small">${counts}</p>
-      <div class="actions-row">
-        <button class="btn primary" data-action="exportData">${icon('download')} Exporter (sauvegarde)</button>
-        <label class="btn">${icon('upload')} Importer<input type="file" accept="application/json,.json" id="importFile" hidden></label>
-        <button class="btn" data-action="loadDemo">Charger la démo</button>
-        <button class="btn danger" data-action="resetData">${icon('trash')} Tout effacer${syncOn() ? ' (tous les appareils)' : ''}</button>
-      </div>
-    </div>
+    ${settingsExtras(counts)}
     ${installPrompt ? `<div class="card"><h3>Application</h3><p class="muted small">Installez ReSale sur cet appareil pour l'ouvrir comme une application, même hors ligne.</p><button class="btn primary" data-action="install">Installer l'application</button></div>` : ''}
-    <p class="muted small" style="margin-top:16px">ReSale · fonctionne hors ligne · données locales</p>`;
+    <p class="muted small" style="margin-top:16px">ReSale · fonctionne hors ligne</p>`;
   return { title: 'Paramètres', html };
 }
 
@@ -1716,7 +1735,7 @@ const ACTIONS = {
     if (confirmDelete(`« ${c.name} »`)) { db[P.coll] = db[P.coll].filter((x) => x.id !== d.id); commit(); toast('Supprimé'); }
   },
   newTx: (d) => txForm(d.type),
-  editTx: (d) => txForm(null, d.id),
+  editTx: (d) => (byId(db.transactions, d.id)?.expCat ? expenseForm(d.id) : txForm(null, d.id)),
   deleteTx: (d) => {
     if (!confirmDelete('ce mouvement')) return;
     db.transactions = db.transactions.filter((t) => t.id !== d.id);
@@ -1793,10 +1812,13 @@ window.addEventListener('storage', (e) => {
 });
 
 /* -------------------------------- Init -------------------------------- */
-buildChrome();
-render();
-setSyncState(syncState);
-if (syncOn()) scheduleSync(200);
-if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+// Démarrage : voir la fin de extras.js (chargé après ce fichier)
+function startApp() {
+  buildChrome();
+  render();
+  setSyncState(syncState);
+  if (syncOn()) scheduleSync(200);
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
 }
