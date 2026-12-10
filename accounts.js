@@ -1,0 +1,362 @@
+'use strict';
+/* =====================================================================
+   ReSale — comptes utilisateurs : connexion par identifiant + mot de passe,
+   « Se souvenir de moi », rôles (administrateur / utilisateur).
+   Les comptes sont synchronisés (mêmes identifiants sur tous les appareils) ;
+   seule une empreinte PBKDF2 salée de chaque mot de passe est conservée.
+   Chargé après extras.js ; démarre l'application à la fin.
+   ===================================================================== */
+const SESSION_KEY = 'resale-session';
+const REMEMBER_DAYS = 30;
+const ROLES = { admin: 'Administrateur', user: 'Utilisateur' };
+let currentUser = null, sessionRemembered = false;
+
+ICONS.user = 'M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2M12 11a4 4 0 100-8 4 4 0 000 8z';
+ICONS.logout = 'M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9';
+
+if (!Array.isArray(db.users)) db.users = [];
+const activeUsers = () => (db.users || []).filter((u) => u.active !== false);
+const usersOn = () => activeUsers().length > 0;
+const isAdmin = () => !usersOn() || currentUser?.role === 'admin';
+const normUser = (s) => String(s || '').trim().toLowerCase();
+const randId = () => b64(crypto.getRandomValues(new Uint8Array(9)));
+
+/* ------------------------------- Session ------------------------------- */
+function readSession() {
+  for (const [store, rem] of [[localStorage, true], [sessionStorage, false]]) {
+    try {
+      const s = JSON.parse(store.getItem(SESSION_KEY));
+      if (!s) continue;
+      if (s.until && s.until < Date.now()) { store.removeItem(SESSION_KEY); continue; }
+      const u = byId(db.users || [], s.uid);
+      if (!u || u.active === false || u.pwv !== s.pwv) { store.removeItem(SESSION_KEY); continue; } // compte supprimé ou mot de passe changé
+      return { user: u, remembered: rem };
+    } catch { /* ignoré */ }
+  }
+  return null;
+}
+function writeSession(u, remember) {
+  const s = { uid: u.id, pwv: u.pwv };
+  clearSession();
+  if (remember) localStorage.setItem(SESSION_KEY, JSON.stringify({ ...s, until: Date.now() + REMEMBER_DAYS * 864e5 }));
+  else sessionStorage.setItem(SESSION_KEY, JSON.stringify(s));
+  currentUser = u; sessionRemembered = remember;
+}
+function clearSession() {
+  try { localStorage.removeItem(SESSION_KEY); sessionStorage.removeItem(SESSION_KEY); } catch {}
+  currentUser = null; sessionRemembered = false;
+}
+function authBlocked() {
+  if (!usersOn()) { currentUser = null; return false; }
+  const s = readSession();
+  if (!s) { currentUser = null; return true; }
+  currentUser = s.user; sessionRemembered = s.remembered;
+  return false;
+}
+
+/* ---------------------------- Écran de connexion ---------------------------- */
+function showLogin(msg = '') {
+  locked = true;
+  if (modal.open) closeModal(true);
+  document.body.classList.add('locked'); document.body.classList.remove('menu-open');
+  $('#view').innerHTML = '';
+  const last = prefs.lastUser || '';
+  const canGoogle = sync.mode === 'drive' && !!sync.user && driveAvailable();
+  const box = $('#lock');
+  box.innerHTML = `<div class="lock-box">
+    <img src="icon.svg" alt="">
+    <h2>${esc(db.settings.company || 'ReSale')}</h2>
+    <p class="muted small">${esc(msg || 'Connectez-vous pour continuer')}</p>
+    <form id="loginForm" autocomplete="on">
+      <input name="username" id="loginUser" placeholder="Nom d'utilisateur" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" value="${esc(last)}" required aria-label="Nom d'utilisateur">
+      <input name="password" id="loginPass" type="password" placeholder="Mot de passe" autocomplete="current-password" required aria-label="Mot de passe">
+      <label class="check remember"><input type="checkbox" name="remember" ${prefs.rememberMe ? 'checked' : ''}> Se souvenir de moi (${REMEMBER_DAYS} jours)</label>
+      <div class="err" id="loginErr"></div>
+      <button class="btn primary" type="submit">${icon('lock')} Se connecter</button>
+    </form>
+    <button type="button" class="linkish" data-action="forgotPassword">Mot de passe oublié ?</button>
+    <div id="forgotBox" class="small muted" hidden style="margin-top:10px">
+      Demandez à un administrateur de réinitialiser votre mot de passe (Paramètres → Utilisateurs).
+      ${canGoogle ? `<br><br>Vous êtes le propriétaire ? Confirmez avec le compte Google de la synchronisation (<b>${esc(sync.user)}</b>) pour choisir un nouveau mot de passe administrateur.<br><button type="button" class="btn" style="margin-top:8px" data-action="googleRecover">Vérifier avec Google</button>` : ''}
+    </div>
+  </div>`;
+  box.hidden = false;
+  setTimeout(() => (last ? $('#loginPass') : $('#loginUser'))?.focus(), 50);
+  $('#loginForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target, err = $('#loginErr'), btn = $('button[type=submit]', f);
+    if (Date.now() < blockedUntil) { err.textContent = `Trop d'essais : patientez ${Math.ceil((blockedUntil - Date.now()) / 1000)} s`; return; }
+    btn.disabled = true;
+    try {
+      const u = activeUsers().find((x) => normUser(x.username) === normUser(f.username.value));
+      const ok = u ? (await hashSecret(f.password.value, u.salt, u.iter)) === u.hash : (await hashSecret(f.password.value, 'AAAAAAAAAAAAAAAAAAAAAA==', 210000), false);
+      if (!ok) {
+        failCount++; f.password.value = '';
+        if (failCount >= 5) { blockedUntil = Date.now() + 30000 * 2 ** (failCount - 5); err.textContent = `Trop d'essais : patientez ${Math.round((blockedUntil - Date.now()) / 1000)} s`; }
+        else err.textContent = "Nom d'utilisateur ou mot de passe incorrect";
+        f.password.focus(); return;
+      }
+      failCount = 0;
+      prefs.lastUser = u.username; prefs.rememberMe = f.remember.checked; savePrefs();
+      writeSession(u, f.remember.checked);
+      unlock();
+      toast(`Bonjour ${u.name || u.username} !`);
+    } finally { btn.disabled = false; }
+  };
+}
+
+/* ------------- Remplacement du verrouillage simple (code PIN) ------------- */
+const legacyLockNow = lockNow, legacyLockExpired = lockExpired, legacyInitLock = initLock, baseRender = render;
+lockExpired = function () {
+  if (!usersOn()) return legacyLockExpired();
+  return !!currentUser && !sessionRemembered && (prefs.idle || 0) > 0 && Date.now() - lastActive > prefs.idle * 60000;
+};
+lockNow = function () {
+  if (!usersOn()) return legacyLockNow();
+  const name = currentUser?.username;
+  try { sessionStorage.removeItem(SESSION_KEY); } catch {}
+  currentUser = null;
+  if (name) prefs.lastUser = name;
+  showLogin('Session verrouillée après inactivité');
+};
+initLock = function () {
+  if (!usersOn()) return legacyInitLock();
+  if (prefs.lock) { delete prefs.lock; savePrefs(); } // les comptes remplacent l'ancien code PIN
+  updateLockButton();
+  if (authBlocked()) showLogin();
+  else { document.documentElement.classList.remove('will-lock'); markActive(); }
+};
+render = function () {
+  if (authBlocked()) { if (!locked) showLogin(); return; }
+  if (locked) return; // rien n'est affiché derrière l'écran de connexion / verrouillage
+  baseRender();
+  updateLockButton();
+};
+updateLockButton = function () {
+  $('#userBtn')?.remove();
+  if (!usersOn()) {
+    let b = $('#lockBtn');
+    if (!prefs.lock) { b?.remove(); return; }
+    if (!b) {
+      b = document.createElement('button');
+      b.id = 'lockBtn'; b.type = 'button'; b.className = 'icon-btn'; b.dataset.action = 'lockNow';
+      b.title = 'Verrouiller'; b.setAttribute('aria-label', 'Verrouiller'); b.innerHTML = icon('lock');
+      $('#syncBadge').before(b);
+    }
+    return;
+  }
+  $('#lockBtn')?.remove();
+  if (!currentUser) return;
+  const b = document.createElement('button');
+  b.id = 'userBtn'; b.type = 'button'; b.className = 'user-btn'; b.dataset.action = 'userMenu';
+  b.title = `${currentUser.name || currentUser.username} — mon compte`;
+  b.innerHTML = `<span class="avatar">${esc((currentUser.name || currentUser.username).trim().slice(0, 1).toUpperCase())}</span><span class="lbl">${esc(currentUser.name || currentUser.username)}</span>`;
+  $('#syncBadge').before(b);
+};
+
+/* ------------------------------ Comptes ------------------------------ */
+async function makePassword(pw) {
+  const salt = b64(crypto.getRandomValues(new Uint8Array(16))), iter = 210000;
+  return { salt, iter, hash: await hashSecret(pw, salt, iter), pwv: randId() };
+}
+function pwProblem(pw, confirmPw) {
+  if (!pw || pw.length < 6) return 'Le mot de passe doit contenir au moins 6 caractères';
+  if (pw !== confirmPw) return 'Les deux mots de passe ne correspondent pas';
+  return '';
+}
+const lastActiveAdmin = (u) => u.role === 'admin' && activeUsers().filter((x) => x.role === 'admin').length <= 1;
+
+function userForm(id, { first = false } = {}) {
+  const u = id ? byId(db.users, id) : null;
+  const d = u || { name: '', username: '', role: first ? 'admin' : 'user', active: true };
+  openModal({
+    title: first ? 'Créer le compte administrateur' : u ? "Modifier l'utilisateur" : 'Nouvel utilisateur',
+    submitLabel: first ? 'Créer et se connecter' : 'Enregistrer',
+    body: `${first ? `<p class="hint" style="margin-top:0">Une fois ce compte créé, ReSale demandera un nom d'utilisateur et un mot de passe à l'ouverture, sur tous vos appareils synchronisés. Vous pourrez ensuite ajouter d'autres utilisateurs.</p>` : ''}
+      <div class="form-grid">
+      ${field('Nom affiché *', inp('name', d.name, 'required placeholder="ex. Karim"'))}
+      ${field("Nom d'utilisateur *", inp('username', d.username, 'required autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off" placeholder="ex. karim"'))}
+      ${first ? '' : field('Rôle', sel('role', Object.entries(ROLES), d.role))}
+      ${first || !u ? '' : `<label class="check" style="align-self:end"><input type="checkbox" name="active" ${d.active !== false ? 'checked' : ''}> Compte actif</label>`}
+      ${field(u ? 'Nouveau mot de passe' : 'Mot de passe *', `<input name="password" type="password" ${u ? 'placeholder="Laisser vide pour ne pas changer"' : 'required'} autocomplete="new-password">`)}
+      ${field('Confirmer', '<input name="confirm" type="password" autocomplete="new-password">')}
+      </div>
+      ${first ? '' : '<p class="hint"><b>Administrateur</b> : accès complet (utilisateurs, synchronisation, sauvegardes, effacement). <b>Utilisateur</b> : tout le reste (ventes, achats, stock, trésorerie, dépenses…).</p>'}`,
+    onSubmit(f) {
+      (async () => {
+        const username = normUser(f.username);
+        if (!f.name || !username) return toast('Nom et nom d\'utilisateur obligatoires', 'bad');
+        if (!/^[a-z0-9._@-]{2,40}$/.test(username)) return toast("Nom d'utilisateur : lettres, chiffres, . _ - @ (sans espace)", 'bad');
+        if (db.users.some((x) => x.id !== u?.id && normUser(x.username) === username)) return toast("Ce nom d'utilisateur existe déjà", 'bad');
+        const role = first ? 'admin' : f.role, active = first || !u ? true : f.active === 'on';
+        if (u && lastActiveAdmin(u) && (role !== 'admin' || !active)) return toast('Il doit rester au moins un administrateur actif', 'bad');
+        let pw = null;
+        if (!u || f.password) { const p = pwProblem(f.password, f.confirm); if (p) return toast(p, 'bad'); pw = await makePassword(f.password); }
+        if (u) {
+          Object.assign(u, { name: f.name, username, role, active }, pw || {});
+          if (u.id === currentUser?.id && pw) writeSession(u, sessionRemembered);
+        } else {
+          const nu = { id: uid(), createdAt: Date.now(), name: f.name, username, role, active: true, ...pw };
+          db.users.push(nu);
+          if (first) { delete prefs.lock; prefs.lastUser = username; savePrefs(); writeSession(nu, false); }
+        }
+        save(); closeModal();
+        if (first) { updateLockButton(); render(); toast('Compte administrateur créé : vous êtes connecté'); }
+        else { render(); toast('Utilisateur enregistré'); if (!first) manageUsers(); }
+      })();
+      return false;
+    },
+  });
+}
+function manageUsers() {
+  if (!isAdmin()) return;
+  const list = [...db.users].sort((a, b) => String(a.name).localeCompare(String(b.name), 'fr'));
+  openModal({
+    title: 'Utilisateurs', readOnly: true,
+    body: `<div class="list">${list.map((u) => `<div class="list-item">
+        <span class="avatar">${esc((u.name || u.username).slice(0, 1).toUpperCase())}</span>
+        <span class="grow"><b>${esc(u.name)}</b> <span class="muted small">@${esc(u.username)}</span>${u.id === currentUser?.id ? ' <span class="badge info">vous</span>' : ''}<br>
+          <span class="badge ${u.role === 'admin' ? 'ok' : ''}">${ROLES[u.role] || u.role}</span>${u.active === false ? ' <span class="badge bad">désactivé</span>' : ''}</span>
+        ${btnI('editUser', 'edit', 'Modifier', `data-id="${u.id}"`)}${u.id !== currentUser?.id ? btnI('deleteUser', 'trash', 'Supprimer', `data-id="${u.id}"`, 'danger') : ''}</div>`).join('')}</div>
+      <p class="hint">Les comptes sont les mêmes sur tous les appareils synchronisés. Désactiver ou changer le mot de passe d'un compte le déconnecte partout.</p>`,
+    footExtra: `<button type="button" class="btn primary" data-action="newUser">${icon('plus')} Ajouter un utilisateur</button>`,
+  });
+}
+function myPasswordForm() {
+  const u = currentUser; if (!u) return;
+  openModal({
+    title: 'Changer mon mot de passe',
+    body: `<div class="form-grid">
+      ${field('Mot de passe actuel *', '<input name="current" type="password" required autocomplete="current-password">', 'full')}
+      ${field('Nouveau mot de passe *', '<input name="password" type="password" required autocomplete="new-password">')}
+      ${field('Confirmer *', '<input name="confirm" type="password" required autocomplete="new-password">')}</div>`,
+    onSubmit(f) {
+      (async () => {
+        if ((await hashSecret(f.current, u.salt, u.iter)) !== u.hash) return toast('Mot de passe actuel incorrect', 'bad');
+        const p = pwProblem(f.password, f.confirm); if (p) return toast(p, 'bad');
+        Object.assign(u, await makePassword(f.password));
+        writeSession(u, sessionRemembered);
+        save(); closeModal(); toast('Mot de passe modifié (vos autres appareils devront se reconnecter)');
+      })();
+      return false;
+    },
+  });
+}
+function userMenu() {
+  const u = currentUser; if (!u) return;
+  openModal({
+    title: 'Mon compte', readOnly: true,
+    body: `<p><b>${esc(u.name)}</b> <span class="muted">@${esc(u.username)}</span><br><span class="badge ${u.role === 'admin' ? 'ok' : ''}">${ROLES[u.role]}</span></p>
+      <p class="small muted">${sessionRemembered ? `Connexion mémorisée sur cet appareil (${REMEMBER_DAYS} jours).` : "Connexion non mémorisée : elle sera redemandée à la prochaine ouverture de l'application."}</p>
+      <div class="actions-row">
+        <button class="btn" data-action="myPassword">${icon('lock')} Changer mon mot de passe</button>
+        ${u.role === 'admin' ? `<button class="btn" data-action="manageUsers">${icon('users')} Utilisateurs</button>` : ''}
+      </div>`,
+    footExtra: `<button type="button" class="btn danger" data-action="logout">${icon('logout')} Se déconnecter</button>`,
+  });
+}
+function logout() {
+  const name = currentUser?.username;
+  clearSession();
+  if (name) { prefs.lastUser = name; savePrefs(); }
+  showLogin('Vous êtes déconnecté');
+}
+function deleteUser(id) {
+  const u = byId(db.users, id); if (!u || u.id === currentUser?.id) return;
+  if (lastActiveAdmin(u)) return toast('Il doit rester au moins un administrateur actif', 'bad');
+  if (!confirm(`Supprimer le compte « ${u.name} » (@${u.username}) ?`)) return;
+  db.users = db.users.filter((x) => x.id !== id);
+  save(); manageUsers(); toast('Utilisateur supprimé');
+}
+// Propriétaire ayant perdu son mot de passe : preuve par le compte Google de la synchronisation
+async function googleRecover() {
+  try {
+    const tok = await requestDriveToken('select_account');
+    const info = await (await fetch('https://www.googleapis.com/oauth2/v3/userinfo', { headers: { Authorization: `Bearer ${tok.access}` } })).json();
+    if (normUser(info.email) !== normUser(sync.user)) return toast(`Ce compte Google (${info.email || '?'}) n'est pas celui de la synchronisation`, 'bad');
+    const admins = db.users.filter((u) => u.role === 'admin');
+    openModal({
+      title: 'Nouveau mot de passe administrateur', submitLabel: 'Enregistrer et se connecter',
+      body: `<p class="hint" style="margin-top:0">Identité confirmée par Google (${esc(info.email)}).</p><div class="form-grid">
+        ${field('Compte', sel('uid', admins.map((u) => [u.id, `${u.name} (@${u.username})`]), admins[0]?.id), 'full')}
+        ${field('Nouveau mot de passe *', '<input name="password" type="password" required autocomplete="new-password">')}
+        ${field('Confirmer *', '<input name="confirm" type="password" required autocomplete="new-password">')}</div>`,
+      onSubmit(f) {
+        (async () => {
+          const u = byId(db.users, f.uid); if (!u) return;
+          const p = pwProblem(f.password, f.confirm); if (p) return toast(p, 'bad');
+          Object.assign(u, await makePassword(f.password), { active: true });
+          save(); writeSession(u, false); prefs.lastUser = u.username; savePrefs();
+          closeModal(); unlock(); toast('Mot de passe réinitialisé');
+        })();
+        return false;
+      },
+    });
+  } catch (e) { toast(e.message, 'bad'); }
+}
+
+/* ------------------------------ Paramètres ------------------------------ */
+const IDLE_OPTS = [[0, 'Jamais'], [5, 'Après 5 min'], [15, 'Après 15 min'], [30, 'Après 30 min'], [60, 'Après 1 heure']];
+const legacySecurityCard = securityCard;
+securityCard = function () {
+  if (!cryptoOk()) return legacySecurityCard();
+  if (!usersOn()) {
+    return `<div class="card"><h3>Utilisateurs et connexion</h3>
+      <p class="small muted">Protégez ReSale par un <b>nom d'utilisateur et un mot de passe</b>, demandés à l'ouverture sur tous vos appareils. Vous pourrez ajouter des comptes pour vos employés.</p>
+      <button class="btn primary" data-action="createAdmin">${icon('user')} Créer le compte administrateur</button>
+      ${prefs.lock ? `<p class="small" style="margin-top:14px">Code de verrouillage actuel sur cet appareil : <b>${secretLabel(prefs.lock.kind)}</b> (sera remplacé par les comptes).</p>
+        <div class="actions-row"><button class="btn" data-action="lockSetup">Modifier</button><button class="btn danger" data-action="lockDisable">Désactiver</button></div>` : ''}
+    </div>`;
+  }
+  const u = currentUser;
+  return `<div class="card"><h3>Utilisateurs et connexion</h3>
+    <p class="small">Connecté : <b>${esc(u?.name || '')}</b> <span class="muted">@${esc(u?.username || '')}</span> · <span class="badge ${u?.role === 'admin' ? 'ok' : ''}">${ROLES[u?.role] || ''}</span></p>
+    <p class="small muted">${activeUsers().length} compte(s) actif(s). ${sessionRemembered ? `Connexion mémorisée sur cet appareil (${REMEMBER_DAYS} jours).` : 'Connexion non mémorisée sur cet appareil.'}</p>
+    <div class="set-row"><span>Verrouiller après inactivité</span>${sel('idle', IDLE_OPTS, prefs.idle || 0, 'data-pref="idle"')}</div>
+    <p class="hint" style="margin-top:0">Ne s'applique pas si « Se souvenir de moi » a été coché. Réglage propre à cet appareil.</p>
+    <div class="actions-row">
+      ${u?.role === 'admin' ? `<button class="btn primary" data-action="manageUsers">${icon('users')} Gérer les utilisateurs</button>` : ''}
+      <button class="btn" data-action="myPassword">${icon('lock')} Changer mon mot de passe</button>
+      <button class="btn danger" data-action="logout">${icon('logout')} Se déconnecter</button>
+    </div>
+  </div>`;
+};
+document.addEventListener('change', (e) => {
+  if (e.target.matches('select[data-pref="idle"]')) { prefs.idle = Number(e.target.value); savePrefs(); markActive(); toast('Réglage enregistré'); }
+});
+// Rôle « Utilisateur » : Paramètres limités à l'apparence et au compte
+const fullSettings = ROUTES.settings;
+ROUTES.settings = () => {
+  if (isAdmin()) return fullSettings();
+  return { title: 'Paramètres', html: appearanceCard() + securityCard() + '<p class="hint">Les autres réglages (synchronisation, sauvegardes, entreprise) sont réservés aux administrateurs.</p>' };
+};
+const adminOnly = (fn) => (...a) => (isAdmin() ? fn(...a) : toast('Action réservée aux administrateurs', 'warn'));
+for (const k of ['resetData', 'loadDemo', 'restoreBackup', 'restoreDriveBackup', 'syncLogout', 'driveConnect', 'manageUsers', 'backupNow']) if (ACTIONS[k]) ACTIONS[k] = adminOnly(ACTIONS[k]);
+const baseImportData = importData;
+importData = (file) => (isAdmin() ? baseImportData(file) : toast('Action réservée aux administrateurs', 'warn'));
+
+// « Charger la démo » et « Tout effacer » gardent les comptes (sinon la protection disparaîtrait)
+const keepUsers = (fn) => async (...a) => { const users = db.users; await fn(...a); if (users?.length && !db.users?.length) { db.users = users; save(); render(); } };
+ACTIONS.loadDemo = adminOnly(keepUsers(ACTIONS.loadDemo));
+ACTIONS.resetData = adminOnly(keepUsers(ACTIONS.resetData));
+
+Object.assign(ACTIONS, {
+  createAdmin: () => userForm(null, { first: true }),
+  manageUsers: adminOnly(manageUsers),
+  newUser: adminOnly(() => userForm()),
+  editUser: adminOnly((d) => userForm(d.id)),
+  deleteUser: adminOnly((d) => deleteUser(d.id)),
+  userMenu, logout, googleRecover,
+  myPassword: () => myPasswordForm(),
+  lockNow: () => lockNow(),
+  forgotPassword: () => { const b = $('#forgotBox'); if (b) b.hidden = !b.hidden; },
+});
+
+/* -------------------------------- Démarrage -------------------------------- */
+applyTheme();
+migrateExpenses();
+startApp();
+initLock();
+setTimeout(autoBackup, 5000);
+setInterval(autoBackup, 30 * 60000);
+setInterval(autoDriveBackup, 2 * 60000); // rapide : ne fait rien si la copie du jour existe déjà

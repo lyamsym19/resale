@@ -57,7 +57,7 @@ Hébergez `server.js` sur une machine accessible (VPS, Render, Railway, Fly.io�
 - **Ventes / Achats** : multi-lignes, remise, paiement immédiat, paiements partiels, statut (payé / partiel / non payé), impression facture / bon d'achat.
 - **Import Excel / CSV** : bouton « Importer » dans Produits, Ventes, Achats, Clients et Fournisseurs (fichier .xlsx, .csv ou cellules collées depuis Excel). Colonnes reconnues automatiquement, aperçu avant import, création des produits/clients/fournisseurs inconnus, annulation possible ; tout reste modifiable ensuite.
 - **Dépenses** : catégories et sous-catégories modifiables (loyer, salaires, transport…), répartition par catégorie, enregistrées comme décaissements ; bénéfice net du mois au tableau de bord.
-- **Verrouillage** : code PIN ou mot de passe à l'ouverture et après inactivité (réglage par appareil).
+- **Utilisateurs** : connexion par nom d'utilisateur + mot de passe, « Se souvenir de moi » (30 jours), rôles Administrateur / Utilisateur, comptes synchronisés entre appareils, mot de passe oublié via le compte Google de la synchronisation.
 - **Apparence** : thème automatique / clair / sombre et couleur d'accent.
 - **Sauvegardes** : téléchargement ou envoi d'un fichier, restauration, copies automatiques quotidiennes sur l'appareil **et** dans Google Drive (dossier « ReSale - Sauvegardes », 30 jours).
 - **Clients / Fournisseurs** : solde, relevé de compte, règlement réparti automatiquement sur les documents non soldés.

@@ -509,6 +509,7 @@ function normDb(d) {
 }
 async function restoreData(d, label) {
   const next = normDb(d);
+  if (!Array.isArray(d.users)) next.users = db.users || []; // ancienne sauvegarde sans comptes : on garde les comptes actuels
   const c = dbCounts(next);
   if (!confirm(`Restaurer ${label} ?\n\n${c.products} produits · ${c.clients} clients · ${c.sales} ventes · ${c.purchases} achats · ${c.transactions} mouvements\n\nToutes les données actuelles seront remplacées${syncOn() ? ' (sur tous les appareils synchronisés)' : ''}. Une copie de l'état actuel est gardée dans « Copies automatiques ».`)) return;
   await snapshotNow('restore');
@@ -643,11 +644,4 @@ Object.assign(ACTIONS, {
   resetData: async () => { await snapshotNow('reset'); origReset(); },
 });
 
-/* -------------------------------- Démarrage -------------------------------- */
-applyTheme();
-migrateExpenses();
-startApp();
-initLock();
-setTimeout(autoBackup, 5000);
-setInterval(autoBackup, 30 * 60000);
-setInterval(autoDriveBackup, 2 * 60000); // rapide : ne fait rien si la copie du jour existe déjà
+/* Démarrage : voir la fin de accounts.js */
