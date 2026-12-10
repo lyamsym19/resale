@@ -55,6 +55,7 @@ Hébergez `server.js` sur une machine accessible (VPS, Render, Railway, Fly.io�
 - **Produits** : référence, catégorie, prix d'achat/vente, marge, stock calculé (initial + achats − ventes ± ajustements), alertes de seuil, fiche avec historique.
 - **Mouvements de stock** : historique de toutes les entrées/sorties (achats, ventes, ajustements) avec stock après chaque mouvement ; ajustements (casse, perte, retour…) et inventaire (quantité comptée → écart calculé).
 - **Ventes / Achats** : multi-lignes, remise, paiement immédiat, paiements partiels, statut (payé / partiel / non payé), impression facture / bon d'achat.
+- **Import Excel / CSV** : bouton « Importer » dans Produits, Ventes et Achats (fichier .xlsx, .csv ou cellules collées depuis Excel). Colonnes reconnues automatiquement, aperçu avant import, création des produits/clients/fournisseurs inconnus, annulation possible ; tout reste modifiable ensuite.
 - **Clients / Fournisseurs** : solde, relevé de compte, règlement réparti automatiquement sur les documents non soldés.
 - **Trésorerie** : portefeuilles (caisse, banque, mobile…), encaissements, décaissements, transferts, filtres.
 - **Tableau de bord** : CA, marge brute, achats, flux du mois, créances, dettes, valeur du stock.

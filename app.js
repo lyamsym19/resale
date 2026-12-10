@@ -459,7 +459,7 @@ function viewProducts() {
         ${td('', btnI('go', 'layers', 'Mouvements', `data-href="#/products/${p.id}"`) + btnI('adjustStock', 'plus', 'Ajuster le stock', `data-product="${p.id}"`) + btnI('editProduct', 'edit', 'Modifier', `data-id="${p.id}"`) + btnI('deleteProduct', 'trash', 'Supprimer', `data-id="${p.id}"`, 'danger'), 'td-actions')}</tr>`;
     }));
   };
-  return { title: 'Produits', html, list, actions: `<button class="btn primary" data-action="editProduct">${icon('plus')}<span class="lbl">Produit</span></button>` };
+  return { title: 'Produits', html, list, actions: `<button class="btn" data-action="importOpen" data-kind="products" title="Importer depuis Excel / CSV">${icon('upload')}<span class="lbl">Importer</span></button><button class="btn primary" data-action="editProduct">${icon('plus')}<span class="lbl">Produit</span></button>` };
 }
 
 function productForm(id) {
@@ -688,7 +688,7 @@ function viewDocs(kind) {
     const foot = `<tfoot><tr>${td('', `${rows.length} document(s)`, 'td-main')}${td('', '')}${td('Total', money(T), 'num')}${td('Payé', money(P), 'num')}${td('Reste', money(T - P), 'num')}${td('', '')}${td('', '')}</tr></tfoot>`;
     return table(['N° / date', PARTY[K.party].label, 'Total#', 'Payé#', 'Reste#', 'Statut', ''], trs, foot);
   };
-  return { title: K.plural, html, list, actions: `<button class="btn primary" data-action="newDoc" data-kind="${kind}">${icon('plus')}<span class="lbl">Nouve${K.fem ? 'lle' : 'l'} ${K.label.toLowerCase()}</span></button>` };
+  return { title: K.plural, html, list, actions: `<button class="btn" data-action="importOpen" data-kind="${kind}" title="Importer depuis Excel / CSV">${icon('upload')}<span class="lbl">Importer</span></button><button class="btn primary" data-action="newDoc" data-kind="${kind}">${icon('plus')}<span class="lbl">Nouve${K.fem ? 'lle' : 'l'} ${K.label.toLowerCase()}</span></button>` };
 }
 
 function docForm(kind, id, preset = {}) {
