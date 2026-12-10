@@ -1,0 +1,66 @@
+# ReSale — Gestion commerciale
+
+Web app (PWA) pour gérer **produits, achats, ventes, fournisseurs, clients et trésorerie** (encaissements / décaissements / transferts, portefeuilles). Fonctionne sur PC et téléphone, hors ligne, avec **synchronisation entre appareils**. Aucune dépendance à installer.
+
+## Accès depuis partout (Google Drive)
+
+Version en ligne : **https://lyamsym19.github.io/resale/** (hébergement gratuit GitHub Pages).
+Les données se synchronisent via **votre Google Drive** (dossier privé de l'application) : téléphone et PC partagent les mêmes données, sans VPN, même PC éteint.
+Mise en place unique : voir **[GUIDE-GOOGLE-DRIVE.md](GUIDE-GOOGLE-DRIVE.md)**.
+
+## Raccourci Windows
+
+Le raccourci **ReSale** du Bureau lance `start-resale.ps1` : il démarre le serveur en arrière-plan (s'il ne tourne pas déjà) puis ouvre ReSale dans sa propre fenêtre (Edge ou Chrome en mode application). Le serveur continue de tourner après la fermeture de la fenêtre, pour que le téléphone puisse se synchroniser. Pour l'arrêter : **Arrêter ReSale** dans le dossier du projet (`stop-resale.ps1`). Journaux : `data/server.log`.
+
+## Lancer le serveur
+
+Prérequis : Node.js 22.13 ou plus récent.
+
+```powershell
+npm start
+```
+
+Le serveur affiche ses adresses :
+- PC : http://localhost:5180
+- Téléphone (même Wi-Fi) : `http://<IP-du-PC>:5180` (l'adresse est affichée au démarrage). Autorisez Node.js dans le pare-feu Windows si Windows le demande.
+
+Variables d'environnement (facultatives) :
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `PORT` | `5180` | Port d'écoute |
+| `HOST` | `0.0.0.0` | Interface d'écoute |
+| `DATA_DIR` | `./data` | Dossier de la base SQLite (`resale.db`) |
+| `ALLOW_SIGNUP` | *(vide)* | `1` = autoriser la création de nouveaux comptes |
+
+## Synchronisation
+
+1. Sur le premier appareil : **Paramètres → Synchronisation → Créer le compte**. Seul le premier compte peut être créé (sauf `ALLOW_SIGNUP=1`).
+2. Sur les autres appareils : même adresse de serveur, **Se connecter** avec le même compte. Si l'appareil a déjà des données, vous choisissez de les **fusionner** avec le compte ou de les **remplacer** par celles du compte.
+
+Fonctionnement :
+- Chaque appareil garde une copie locale et fonctionne **hors ligne**. Les modifications sont mises en file d'attente puis envoyées dès que le serveur est joignable (automatiquement toutes les 30 s, au retour du réseau, et juste après chaque modification).
+- La synchronisation se fait **enregistrement par enregistrement** (un produit, une vente, un mouvement…). Si deux appareils modifient le même enregistrement, **la modification la plus récente gagne**. Les suppressions sont propagées.
+- Le badge en haut à droite indique l'état : synchronisé, en attente, hors ligne, erreur. Touchez-le pour forcer une synchronisation.
+- Limite connue : deux appareils **hors ligne en même temps** qui créent chacun une vente peuvent obtenir le même numéro (ex. V-2026-0012). Les deux ventes sont bien conservées, seuls les numéros sont identiques.
+
+**Sauvegarde** : copiez le fichier `data/resale.db` (serveur arrêté), ou utilisez Paramètres → Exporter.
+
+## Mettre en ligne (accès hors du Wi-Fi)
+
+Hébergez `server.js` sur une machine accessible (VPS, Render, Railway, Fly.io…) avec un **disque persistant** pour `DATA_DIR`, derrière **HTTPS** (reverse proxy Caddy/Nginx ou HTTPS fourni par l'hébergeur). HTTPS est nécessaire pour installer l'app sur le téléphone et pour le mode hors ligne complet.
+
+## Fonctions
+
+- **Produits** : référence, catégorie, prix d'achat/vente, marge, stock calculé (initial + achats − ventes ± ajustements), alertes de seuil, fiche avec historique.
+- **Mouvements de stock** : historique de toutes les entrées/sorties (achats, ventes, ajustements) avec stock après chaque mouvement ; ajustements (casse, perte, retour…) et inventaire (quantité comptée → écart calculé).
+- **Ventes / Achats** : multi-lignes, remise, paiement immédiat, paiements partiels, statut (payé / partiel / non payé), impression facture / bon d'achat.
+- **Clients / Fournisseurs** : solde, relevé de compte, règlement réparti automatiquement sur les documents non soldés.
+- **Trésorerie** : portefeuilles (caisse, banque, mobile…), encaissements, décaissements, transferts, filtres.
+- **Tableau de bord** : CA, marge brute, achats, flux du mois, créances, dettes, valeur du stock.
+
+## Fichiers
+
+- `server.js` : serveur (API + fichiers de l'app), SQLite intégré à Node
+- `index.html`, `styles.css`, `app.js` : application
+- `sw.js`, `manifest.webmanifest`, `icon.svg` : PWA / hors ligne
