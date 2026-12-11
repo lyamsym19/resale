@@ -5,11 +5,14 @@ let psel = null;              // null : mode normal ; Set d'ids : mode sélectio
 let productRowsVisible = [];  // ids des produits affichés (après filtres)
 
 function bulkBar(rows) {
-  const n = psel.size, all = rows.length && rows.every((p) => psel.has(p.id));
+  const n = psel.size, all = rows.length && rows.every((p) => psel.has(p.id)), sm = stockMap();
+  const inStock = rows.filter((p) => sm[p.id] > 0).length;
   return `<div class="bulk-bar">
     <b>${n} sélectionné${n > 1 ? 's' : ''}</b>
     <button type="button" class="btn sm" data-action="selAll">${all ? 'Aucun' : `Tout (${rows.length})`}</button>
+    ${inStock ? `<button type="button" class="btn sm" data-action="selStock" title="Sélectionner les produits disponibles en stock">En stock (${inStock})</button>` : ''}
     <span class="spacer"></span>
+    <button type="button" class="btn sm primary" data-action="bulkSell" ${n ? '' : 'disabled'}>${icon('cart')}<span>Vendre</span></button>
     <button type="button" class="btn sm" data-action="bulkCat" ${n ? '' : 'disabled'}>${icon('edit')}<span>Catégorie</span></button>
     <button type="button" class="btn sm danger" data-action="bulkDelete" ${n ? '' : 'disabled'}>${icon('trash')}<span>Supprimer</span></button>
     <button type="button" class="icon-btn" data-action="selDone" title="Terminer" aria-label="Terminer">${icon('x')}</button>
@@ -40,6 +43,18 @@ function bulkCategory() {
   });
 }
 
+// Vente de tout le stock disponible des produits sélectionnés
+function bulkSell() {
+  const sm = stockMap(), ids = [...psel];
+  const lines = ids.map((id) => byId(db.products, id)).filter((p) => p && sm[p.id] > 0).sort(byName)
+    .map((p) => ({ productId: p.id, qty: round2(sm[p.id]), price: num(p.sellPrice) || '' }));
+  const none = ids.length - lines.length;
+  if (!lines.length) return toast('Aucun des produits sélectionnés n\'a de stock disponible', 'bad');
+  psel = null; render();
+  docForm('sale', null, { lines });
+  if (none) toast(`${none} produit${none > 1 ? 's' : ''} sans stock non ajouté${none > 1 ? 's' : ''} à la vente`, 'warn');
+}
+
 function bulkDelete() {
   const ids = [...psel], used = ids.filter(productUsed), free = ids.filter((id) => !productUsed(id));
   if (!free.length) return toast(`${used.length > 1 ? 'Ces produits sont utilisés' : 'Ce produit est utilisé'} dans des ventes, achats ou ajustements : suppression impossible`, 'bad');
@@ -62,6 +77,8 @@ Object.assign(ACTIONS, {
     refreshList();
   },
   bulkCat: () => psel?.size && bulkCategory(),
+  bulkSell: () => psel?.size && bulkSell(),
+  selStock: () => { const sm = stockMap(); productRowsVisible.forEach((id) => sm[id] > 0 && psel.add(id)); refreshList(); },
   bulkDelete: () => psel?.size && bulkDelete(),
   collectProfit: () => profitForm(),
 });

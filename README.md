@@ -57,7 +57,7 @@ Hébergez `server.js` sur une machine accessible (VPS, Render, Railway, Fly.io�
 - **Ventes / Achats** : multi-lignes, remise, paiement immédiat, paiements partiels, statut (payé / partiel / non payé), impression facture / bon d'achat.
 - **Import Excel / CSV** : bouton « Importer » dans Produits, Ventes, Achats, Clients et Fournisseurs (fichier .xlsx, .csv ou cellules collées depuis Excel). Colonnes reconnues automatiquement, aperçu avant import, création des produits/clients/fournisseurs inconnus, annulation possible ; tout reste modifiable ensuite.
 - **Dépenses** : catégories et sous-catégories modifiables (loyer, salaires, transport…), répartition par catégorie, enregistrées comme décaissements ; bénéfice net du mois au tableau de bord.
-- **Sélection multiple des produits** : bouton « Sélectionner » (ou appui long sur un produit) pour supprimer plusieurs produits ou changer leur catégorie d'un coup.
+- **Sélection multiple des produits** : bouton « Sélectionner » (ou appui long sur un produit) pour supprimer plusieurs produits, changer leur catégorie, ou les **vendre** d'un coup à un client avec tout leur stock disponible (bouton « En stock » pour sélectionner tous les produits disponibles).
 - **Collecte des bénéfices** : Trésorerie → « Bénéfices » transfère la marge des ventes encaissées vers le portefeuille de votre choix, sans jamais compter deux fois le même paiement.
 - **Utilisateurs** : connexion par nom d'utilisateur + mot de passe, « Se souvenir de moi » (30 jours), rôles Administrateur / Utilisateur, comptes synchronisés entre appareils, mot de passe oublié via le compte Google de la synchronisation.
 - **Apparence** : thème automatique / clair / sombre et couleur d'accent.

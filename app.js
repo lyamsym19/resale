@@ -485,14 +485,14 @@ function viewProducts() {
     <div class="toolbar">
       <input class="search" type="search" placeholder="Rechercher un produit, une référence…" data-filter="pq" value="${esc(ui.pq)}">
       <select data-filter="pc"><option value="">Toutes catégories</option>${opts(cats.map((c) => [c, c]), ui.pc)}</select>
-      <select data-filter="ps">${opts([['', 'Tout le stock'], ['low', 'Sous le seuil'], ['out', 'En rupture']], ui.ps)}</select>
+      <select data-filter="ps">${opts([['', 'Tout le stock'], ['in', 'En stock'], ['low', 'Sous le seuil'], ['out', 'En rupture']], ui.ps)}</select>
     </div>
     <div id="list"></div>`;
   const list = () => {
     const q = norm(ui.pq), sm = stockMap();
     const rows = db.products
       .filter((p) => (!q || norm(`${p.name} ${p.ref} ${p.category}`).includes(q)) && (!ui.pc || p.category === ui.pc)
-        && (!ui.ps || (ui.ps === 'low' ? sm[p.id] <= num(p.minStock) : sm[p.id] <= 0)))
+        && (!ui.ps || (ui.ps === 'in' ? sm[p.id] > 0 : ui.ps === 'low' ? sm[p.id] <= num(p.minStock) : sm[p.id] <= 0)))
       .sort(byName);
     productRowsVisible = rows.map((p) => p.id);
     if (!db.products.length) return empty('box', 'Aucun produit pour le moment.', `<button class="btn primary" data-action="editProduct">${icon('plus')} Ajouter un produit</button>`);
@@ -745,7 +745,7 @@ function docForm(kind, id, preset = {}) {
   if (!db.products.length) {
     return openModal({ title: `Nouve${K.fem ? 'lle' : 'l'} ${K.label.toLowerCase()}`, readOnly: true, body: empty('box', "Ajoutez d'abord au moins un produit.", `<a class="btn primary" href="#/products" data-close>${icon('box')} Aller aux produits</a>`) });
   }
-  const d = doc ? structuredClone(doc) : { date: today(), partyId: preset.partyId || '', lines: [{ productId: '', qty: 1, price: '' }], discount: '', note: '' };
+  const d = doc ? structuredClone(doc) : { date: today(), partyId: preset.partyId || '', lines: preset.lines || [{ productId: '', qty: 1, price: '' }], discount: '', note: '' };
   const sm = stockMap(doc?.id);
   registerCombo('party', partySource(K.party, K.noParty));
   // Produits : « déjà ajouté » si présent sur une autre ligne du document
