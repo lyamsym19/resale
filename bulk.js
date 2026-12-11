@@ -232,3 +232,57 @@ function profitForm() {
   const base = ROUTES.sales;
   ROUTES.sales = (...a) => { const v = base(...a); v.actions = `<button class="btn" data-action="collectProfit" title="Collecter les bénéfices dans un portefeuille">${icon('coins')}<span class="lbl">Bénéfices</span></button>` + (v.actions || ''); return v; };
 }
+
+/* ------------------------ Raccourcis PC (souris / clavier) ------------------------ */
+// Ctrl+clic (ou ⌘+clic) sur une ligne : démarre la sélection ; Maj+clic : sélectionne une plage
+let selAnchor = null;
+const selCtx = () => (psel ? { set: psel, rows: productRowsVisible } : dsel ? { set: dsel.set, rows: docRowsVisible } : null);
+document.addEventListener('click', (e) => {
+  const tr = e.target.closest('tr[data-pid], tr[data-did]');
+  if (!tr || e.target.closest('button, a, input')) return;
+  const id = tr.dataset.pid || tr.dataset.did;
+  const isDoc = !!tr.dataset.did;
+  let ctx = selCtx();
+  if (!ctx && (e.ctrlKey || e.metaKey || e.shiftKey)) {
+    // démarre la sélection directement avec cette ligne
+    e.preventDefault(); e.stopPropagation();
+    if (isDoc) dsel = { kind: location.hash.startsWith('#/purchases') ? 'purchase' : 'sale', set: new Set([id]) };
+    else psel = new Set([id]);
+    selAnchor = id; render(); return;
+  }
+  if (!ctx) return;
+  e.preventDefault(); e.stopPropagation();
+  if (e.shiftKey && selAnchor && ctx.rows.includes(selAnchor)) {
+    const a = ctx.rows.indexOf(selAnchor), b = ctx.rows.indexOf(id);
+    ctx.rows.slice(Math.min(a, b), Math.max(a, b) + 1).forEach((x) => ctx.set.add(x));
+    window.getSelection()?.removeAllRanges();
+  } else {
+    ctx.set.has(id) ? ctx.set.delete(id) : ctx.set.add(id);
+    selAnchor = id;
+  }
+  refreshList();
+}, true);
+// Ctrl+A : tout sélectionner ; Suppr : supprimer la sélection
+document.addEventListener('keydown', (e) => {
+  const ctx = selCtx();
+  if (!ctx || modal.open || e.target.closest?.('input, textarea, select, [contenteditable]')) return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); ctx.rows.forEach((x) => ctx.set.add(x)); refreshList(); }
+  else if (e.key === 'Delete' && ctx.set.size) { e.preventDefault(); psel ? bulkDelete() : docBulkDelete(); }
+});
+
+/* ------------------------ Mise à jour automatique ------------------------ */
+// Vérifie s'il existe une nouvelle version quand l'application revient au premier plan,
+// puis recharge la page dès que la nouvelle version est installée (si aucune saisie n'est en cours).
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  const hadController = !!navigator.serviceWorker.controller;
+  const check = () => navigator.serviceWorker.getRegistration().then((r) => r?.update()).catch(() => {});
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+  setInterval(check, 30 * 60000);
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloading) return;
+    const apply = () => { if (reloading) return; reloading = true; location.reload(); };
+    if (!modal.open && !psel && !dsel) apply();
+    else toast('Nouvelle version de ReSale disponible : elle sera appliquée à la prochaine ouverture');
+  });
+}
