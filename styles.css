@@ -553,3 +553,7 @@ body.locked .app { visibility: hidden; }
 /* Alerte prix de vente nul ou sous le prix d'achat */
 .l-warn { display: block; font-size: 12px; font-weight: 600; color: var(--bad, #c0392b); white-space: normal; }
 .l-price.below { border-color: var(--bad, #c0392b) !important; background: color-mix(in srgb, var(--bad, #c0392b) 8%, transparent); }
+
+/* Sélection multiple des ventes / achats : sommes */
+.bulk-sums { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; color: var(--muted); }
+.bulk-sums b { color: var(--text); margin-left: 4px; }

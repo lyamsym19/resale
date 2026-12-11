@@ -93,6 +93,58 @@ document.addEventListener('contextmenu', (e) => {
 window.addEventListener('hashchange', () => { if (psel && !location.hash.startsWith('#/products')) psel = null; });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && psel && !modal.open) selEnd(); });
 
+/* ------------------ Sélection multiple des ventes / achats ------------------ */
+let dsel = null;          // null ou { kind: 'sale' | 'purchase', set: Set d'ids }
+let docRowsVisible = [];  // ids des documents affichés (après filtres)
+
+function docBulkBar(kind, rows) {
+  const K = KIND[kind], set = dsel.set, n = set.size;
+  const docs = [...set].map((id) => byId(db[K.coll], id)).filter(Boolean);
+  const T = sum(docs, docTotal), P = sum(docs, (d) => docPaid(kind, d));
+  const all = rows.length && rows.every((d) => set.has(d.id));
+  const margin = kind === 'sale' ? `<span>Bénéfice<b class="${sum(docs, docMargin) < 0 ? 'neg' : ''}">${money(sum(docs, docMargin))}</b></span>` : '';
+  return `<div class="bulk-bar">
+    <b>${n} sélectionné${n > 1 ? 's' : ''}</b>
+    <button type="button" class="btn sm" data-action="docSelAll">${all ? 'Aucun' : `Tout (${rows.length})`}</button>
+    <span class="spacer"></span>
+    <button type="button" class="btn sm danger" data-action="docBulkDelete" ${n ? '' : 'disabled'}>${icon('trash')}<span>Supprimer</span></button>
+    <button type="button" class="icon-btn" data-action="docSelDone" title="Terminer" aria-label="Terminer">${icon('x')}</button>
+    <div class="bulk-sums"><span>Total<b>${money(T)}</b></span><span>Payé<b>${money(P)}</b></span><span>Reste<b>${money(T - P)}</b></span>${margin}</div>
+  </div>`;
+}
+
+function docBulkDelete() {
+  const { kind } = dsel, K = KIND[kind], ids = new Set(dsel.set);
+  const txs = db.transactions.filter((t) => t.docType === kind && ids.has(t.docId));
+  const what = `${ids.size} ${(ids.size > 1 ? K.plural : K.label).toLowerCase()}`;
+  if (!confirm(`Supprimer ${what}${txs.length ? ` et leurs ${txs.length} paiement(s)` : ''} ? Cette action est irréversible.${kind === 'purchase' ? '\n\nLe stock des produits sera diminué en conséquence.' : '\n\nLe stock des produits sera rétabli en conséquence.'}`)) return;
+  db[K.coll] = db[K.coll].filter((d) => !ids.has(d.id));
+  db.transactions = db.transactions.filter((t) => !(t.docType === kind && ids.has(t.docId)));
+  dsel = null; commit();
+  toast(`${what} supprimé${K.fem ? 'e' : ''}${ids.size > 1 ? 's' : ''}`);
+}
+
+Object.assign(ACTIONS, {
+  docSelStart: (d) => { dsel = { kind: d.kind, set: new Set() }; render(); },
+  docSelDone: () => { dsel = null; render(); },
+  toggleDocSel: (d) => { dsel.set.has(d.id) ? dsel.set.delete(d.id) : dsel.set.add(d.id); refreshList(); },
+  docSelAll: () => {
+    const all = docRowsVisible.every((id) => dsel.set.has(id));
+    docRowsVisible.forEach((id) => (all ? dsel.set.delete(id) : dsel.set.add(id)));
+    refreshList();
+  },
+  docBulkDelete: () => dsel?.set.size && docBulkDelete(),
+});
+document.addEventListener('contextmenu', (e) => {
+  const tr = e.target.closest('tr[data-did]');
+  if (!tr || dsel || e.target.closest('button, a')) return;
+  const kind = location.hash.startsWith('#/purchases') ? 'purchase' : 'sale';
+  e.preventDefault();
+  dsel = { kind, set: new Set([tr.dataset.did]) }; render();
+});
+window.addEventListener('hashchange', () => { if (dsel && !location.hash.startsWith(`#/${KIND[dsel.kind].route}`)) dsel = null; });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && dsel && !modal.open) { dsel = null; render(); } });
+
 /* ------------------------ Collecte des bénéfices ------------------------ */
 // Bénéfice encaissé : pour chaque paiement d'une vente, la part de marge correspondante
 // (paiement × marge / total de la vente), regroupée par portefeuille d'encaissement.

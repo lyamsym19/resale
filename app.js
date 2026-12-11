@@ -718,25 +718,29 @@ function viewDocs(kind) {
       if (q) { const hay = `${d.number} ${docPartyName(kind, d)} ${d.note} ${d.lines.map((l) => byId(db.products, l.productId)?.name).join(' ')}`; if (!norm(hay).includes(q)) return false; }
       return true;
     }).sort(sortDesc);
+    const S = dsel?.kind === kind ? dsel.set : null;
+    docRowsVisible = rows.map((d) => d.id);
     if (!db[K.coll].length) return empty(kind === 'sale' ? 'cart' : 'truck', `Aucun${K.fem ? 'e' : ''} ${K.label.toLowerCase()} enregistré${K.fem ? 'e' : ''}.`, `<button class="btn primary" data-action="newDoc" data-kind="${kind}">${icon('plus')} Nouve${K.fem ? 'lle' : 'l'} ${K.label.toLowerCase()}</button>`);
     if (!rows.length) return empty('eye', 'Aucun résultat pour ces filtres.');
     let T = 0, P = 0;
     const trs = rows.map((d) => {
       const t = docTotal(d), p = docPaid(kind, d), [s, c] = docStatus(kind, d); T += t; P += p;
-      return `<tr class="clickable" data-action="viewDoc" data-kind="${kind}" data-id="${d.id}">
-        ${td('', `${esc(d.number)} <span class="muted small" style="font-weight:400">· ${fmtDate(d.date)}</span>`, 'td-main')}
+      const on = S?.has(d.id);
+      return `<tr class="clickable ${on ? 'sel' : ''}" data-did="${d.id}" ${S ? `data-action="toggleDocSel" data-id="${d.id}"` : `data-action="viewDoc" data-kind="${kind}" data-id="${d.id}"`}>
+        ${td('', `${S ? `<span class="sel-box">${on ? icon('check') : ''}</span>` : ''}${esc(d.number)} <span class="muted small" style="font-weight:400">· ${fmtDate(d.date)}</span>`, 'td-main')}
         ${td(PARTY[K.party].label, esc(docPartyName(kind, d)))}
         ${td('Total', money(t), 'num')}${td('Payé', money(p), 'num')}${td('Reste', `<b>${money(t - p)}</b>`, 'num')}
         ${td('Statut', `<span class="badge ${c}">${s}</span>`)}
-        ${td('', (t - p > EPS ? btnI('payDoc', 'pay', 'Ajouter un paiement', `data-kind="${kind}" data-id="${d.id}"`) : '')
+        ${S ? td('', '') : td('', (t - p > EPS ? btnI('payDoc', 'pay', 'Ajouter un paiement', `data-kind="${kind}" data-id="${d.id}"`) : '')
           + btnI('printDoc', 'print', 'Imprimer', `data-kind="${kind}" data-id="${d.id}"`)
           + btnI('editDoc', 'edit', 'Modifier', `data-kind="${kind}" data-id="${d.id}"`)
           + btnI('deleteDoc', 'trash', 'Supprimer', `data-kind="${kind}" data-id="${d.id}"`, 'danger'), 'td-actions')}</tr>`;
     });
     const foot = `<tfoot><tr>${td('', `${rows.length} document(s)`, 'td-main')}${td('', '')}${td('Total', money(T), 'num')}${td('Payé', money(P), 'num')}${td('Reste', money(T - P), 'num')}${td('', '')}${td('', '')}</tr></tfoot>`;
-    return table(['N° / date', PARTY[K.party].label, 'Total#', 'Payé#', 'Reste#', 'Statut', ''], trs, foot);
+    return (S ? docBulkBar(kind, rows) : '') + table(['N° / date', PARTY[K.party].label, 'Total#', 'Payé#', 'Reste#', 'Statut', ''], trs, foot);
   };
-  return { title: K.plural, html, list, actions: `<button class="btn" data-action="importOpen" data-kind="${kind}" title="Importer depuis Excel / CSV">${icon('upload')}<span class="lbl">Importer</span></button><button class="btn primary" data-action="newDoc" data-kind="${kind}">${icon('plus')}<span class="lbl">Nouve${K.fem ? 'lle' : 'l'} ${K.label.toLowerCase()}</span></button>` };
+  const selOn = dsel?.kind === kind;
+  return { title: K.plural, html, list, actions: `${db[K.coll].length ? `<button class="btn ${selOn ? 'primary' : ''}" data-action="${selOn ? 'docSelDone' : 'docSelStart'}" data-kind="${kind}" title="Sélection multiple">${icon('check')}<span class="lbl">${selOn ? 'Terminer' : 'Sélectionner'}</span></button>` : ''}<button class="btn" data-action="importOpen" data-kind="${kind}" title="Importer depuis Excel / CSV">${icon('upload')}<span class="lbl">Importer</span></button><button class="btn primary" data-action="newDoc" data-kind="${kind}">${icon('plus')}<span class="lbl">Nouve${K.fem ? 'lle' : 'l'} ${K.label.toLowerCase()}</span></button>` };
 }
 
 function docForm(kind, id, preset = {}) {
