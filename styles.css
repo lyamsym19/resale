@@ -549,3 +549,7 @@ body.locked .app { visibility: hidden; }
 .profit-row input { width: 120px; flex: none; text-align: right; }
 .warn-text { color: var(--warn, #b7791f); }
 @media (max-width: 700px) { .bulk-bar .btn.sm.primary span { display: inline; } }
+
+/* Alerte prix de vente nul ou sous le prix d'achat */
+.l-warn { display: block; font-size: 12px; font-weight: 600; color: var(--bad, #c0392b); white-space: normal; }
+.l-price.below { border-color: var(--bad, #c0392b) !important; background: color-mix(in srgb, var(--bad, #c0392b) 8%, transparent); }

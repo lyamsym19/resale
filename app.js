@@ -747,6 +747,14 @@ function docForm(kind, id, preset = {}) {
   }
   const d = doc ? structuredClone(doc) : { date: today(), partyId: preset.partyId || '', lines: preset.lines || [{ productId: '', qty: 1, price: '' }], discount: '', note: '' };
   const sm = stockMap(doc?.id);
+  const oldCost0 = {}; (doc?.lines || []).forEach((l) => (oldCost0[l.productId] = num(l.cost)));
+  const priceWarning = (pid, price) => {
+    const p = byId(db.products, pid); if (!p || price === '') return '';
+    const cost = oldCost0[pid] ?? num(p.buyPrice), v = num(price);
+    if (v <= 0) return 'Vente à 0';
+    if (v < cost - EPS) return `Sous le prix d'achat (${moneyTxt(cost)})`;
+    return '';
+  };
   registerCombo('party', partySource(K.party, K.noParty));
   // Produits : « déjà ajouté » si présent sur une autre ligne du document
   registerCombo('prod', {
@@ -793,7 +801,13 @@ function docForm(kind, id, preset = {}) {
       const linesEl = $('#lines', form);
       const recalc = () => {
         let t = 0;
-        $$('.line', linesEl).forEach((r) => { const lt = num($('.l-qty', r).value) * num($('.l-price', r).value); $('.l-total', r).textContent = moneyTxt(lt); t += lt; });
+        $$('.line', linesEl).forEach((r) => {
+          const lt = num($('.l-qty', r).value) * num($('.l-price', r).value); t += lt;
+          // Vente : alerte si le prix est nul ou inférieur au prix d'achat
+          const w = kind === 'sale' ? priceWarning($('.l-prod', r).value, $('.l-price', r).value) : '';
+          $('.l-total', r).innerHTML = esc(moneyTxt(lt)) + (w ? `<span class="l-warn">⚠ ${esc(w)}</span>` : '');
+          $('.l-price', r).classList.toggle('below', !!w);
+        });
         t = Math.max(0, round2(t - num(form.elements.discount.value)));
         $('#docTotal', form).textContent = moneyTxt(t);
         return t;
@@ -856,6 +870,9 @@ function docForm(kind, id, preset = {}) {
         const need = {}; lines.forEach((l) => (need[l.productId] = (need[l.productId] || 0) + l.qty));
         const short = Object.entries(need).filter(([pid, q]) => q > sm[pid] + 1e-9).map(([pid]) => `• ${byId(db.products, pid).name} (disponible : ${qty(sm[pid])})`);
         if (short.length && !confirm(`Stock insuffisant :\n${short.join('\n')}\n\nEnregistrer quand même ?`)) return false;
+        const low = lines.filter((l) => l.price <= 0 || l.price < num(l.cost) - EPS)
+          .map((l) => `• ${byId(db.products, l.productId).name} : ${l.price <= 0 ? 'vendu à 0' : `vendu ${moneyTxt(l.price)}, acheté ${moneyTxt(l.cost)}`} (perte ${moneyTxt((num(l.cost) - l.price) * l.qty)})`);
+        if (low.length && !confirm(`⚠ Attention : prix de vente nul ou inférieur au prix d'achat\n\n${low.join('\n')}\n\nEnregistrer quand même ?`)) return false;
       }
       const rec = { date: f.date || today(), partyId: f.partyId, lines, discount: num(f.discount), note: f.note };
       const total = docTotal(rec), pay = num(f.payAmount);
