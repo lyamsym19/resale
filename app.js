@@ -55,6 +55,7 @@ const ICONS = {
   moon: 'M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z',
   auto: 'M12 2a10 10 0 100 20V2z M12 2a10 10 0 010 20',
   check: 'M20 6L9 17l-5-5',
+  undo: 'M9 14L4 9l5-5M4 9h11a5 5 0 010 10h-4',
   coins: 'M12 8a8 3 0 100-6 8 3 0 000 6zM4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6',
   archive: 'M21 8v13H3V8M1 3h22v5H1zM10 12h4',
 };
@@ -87,7 +88,7 @@ const emptyDb = () => ({
   adjustments: [], // ajustements de stock (inventaire, casse, perte…)
   expenseCats: structuredClone(DEFAULT_EXPENSE_CATS), // catégories (parentId vide) et sous-catégories de dépenses
   users: [], // comptes (accounts.js) : empreinte du mot de passe uniquement
-  seq: { sale: 0, purchase: 0 },
+  seq: { sale: 0, purchase: 0, retSale: 0, retPurchase: 0 },
 });
 function loadDb() {
   try {
@@ -125,22 +126,28 @@ const CATS = {
 /* ---------------------------- Calculs -------------------------------- */
 const lineTotal = (l) => num(l.qty) * num(l.price);
 const docSubtotal = (d) => sum(d.lines, lineTotal);
-const docTotal = (d) => Math.max(0, round2(docSubtotal(d) - num(d.discount)));
+// Retours (client ou fournisseur) : enregistrés dans le document d'origine, d.returns = [{ id, number, date, lines, note }]
+const retTotal = (r) => round2(sum(r.lines, lineTotal));
+const retMargin = (r) => sum(r.lines, (l) => (num(l.price) - num(l.cost)) * num(l.qty));
+const docReturned = (d) => round2(sum(d.returns || [], retTotal));
+const docTotal = (d) => Math.max(0, round2(docSubtotal(d) - num(d.discount) - docReturned(d)));
 const docTxs = (kind, d) => db.transactions.filter((t) => t.docType === kind && t.docId === d.id);
-const docPaid = (kind, d) => round2(sum(docTxs(kind, d), (t) => num(t.amount)));
+// Un remboursement (sens inverse : décaissement sur une vente, encaissement sur un achat) diminue le montant réglé
+const docPaid = (kind, d) => round2(sum(docTxs(kind, d), (t) => (t.type === KIND[kind].txType ? num(t.amount) : -num(t.amount))));
 const docRest = (kind, d) => round2(docTotal(d) - docPaid(kind, d));
 function docStatus(kind, d) {
   const t = docTotal(d), p = docPaid(kind, d);
+  if (t <= EPS && docReturned(d) > EPS && Math.abs(p) <= EPS) return ['Retourné', 'info', 'paid'];
   if (p >= t - EPS) return ['Payé', 'ok', 'paid'];
   if (p > EPS) return ['Partiel', 'warn', 'partial'];
   return ['Non payé', 'bad', 'unpaid'];
 }
-const docMargin = (d) => sum(d.lines, (l) => (num(l.price) - num(l.cost)) * num(l.qty)) - num(d.discount);
+const docMargin = (d) => sum(d.lines, (l) => (num(l.price) - num(l.cost)) * num(l.qty)) - num(d.discount) - sum(d.returns || [], retMargin);
 function stockMap(excludeDocId) {
   const m = {};
   for (const p of db.products) m[p.id] = num(p.initialStock);
-  for (const d of db.purchases) if (d.id !== excludeDocId) for (const l of d.lines) if (l.productId in m) m[l.productId] += num(l.qty);
-  for (const d of db.sales) if (d.id !== excludeDocId) for (const l of d.lines) if (l.productId in m) m[l.productId] -= num(l.qty);
+  for (const d of db.purchases) if (d.id !== excludeDocId) for (const l of [...d.lines, ...(d.returns || []).flatMap((r) => r.lines.map((x) => ({ ...x, qty: -num(x.qty) })))]) if (l.productId in m) m[l.productId] += num(l.qty);
+  for (const d of db.sales) if (d.id !== excludeDocId) for (const l of [...d.lines, ...(d.returns || []).flatMap((r) => r.lines.map((x) => ({ ...x, qty: -num(x.qty) })))]) if (l.productId in m) m[l.productId] -= num(l.qty);
   for (const a of db.adjustments) if (a.productId in m) m[a.productId] += num(a.qty);
   return m;
 }
@@ -171,6 +178,7 @@ function nextNumber(kind) {
   return `${KIND[kind].prefix}-${new Date().getFullYear()}-${String(db.seq[kind]).padStart(4, '0')}`;
 }
 function txLabel(t) {
+  if (t.docType && t.retId) { const d = byId(db[KIND[t.docType].coll], t.docId), r = d?.returns?.find((x) => x.id === t.retId); return `Remboursement retour ${r?.number || ''} (${KIND[t.docType].label.toLowerCase()} ${d?.number || ''})`; }
   if (t.docType) { const d = byId(db[KIND[t.docType].coll], t.docId); return `${KIND[t.docType].label} ${d?.number || ''}`.trim() + (t.note && t.note !== `${KIND[t.docType].label} ${d?.number}` ? ` — ${t.note}` : ''); }
   return t.note || '';
 }
@@ -364,6 +372,7 @@ const NAV = [
   ['stock', 'Mouvements de stock', 'layers'],
   ['clients', 'Clients', 'users'],
   ['suppliers', 'Fournisseurs', 'factory'],
+  ['returns', 'Retours', 'undo'],
   ['treasury', 'Trésorerie', 'wallet'],
   ['expenses', 'Dépenses', 'receipt'],
   ['settings', 'Paramètres', 'settings'],
@@ -379,6 +388,7 @@ const ROUTES = {
   suppliers: (id) => (id ? viewParty('supplier', id) : viewParties('supplier')),
   treasury: viewTreasury,
   expenses: () => viewExpenses(), // extras.js
+  returns: () => viewReturns(), // returns.js
   settings: viewSettings,
 };
 let current = null, lastRouteKey = '';
@@ -540,7 +550,7 @@ function productForm(id) {
 }
 
 /* -------------------------- Mouvements de stock ------------------------ */
-const MV_TYPES = { init: ['Stock initial', 'info'], purchase: ['Achat', 'ok'], sale: ['Vente', 'bad'], adj: ['Ajustement', 'warn'] };
+const MV_TYPES = { init: ['Stock initial', 'info'], purchase: ['Achat', 'ok'], sale: ['Vente', 'bad'], adj: ['Ajustement', 'warn'], retSale: ['Retour client', 'ok'], retPurchase: ['Retour fournisseur', 'bad'] };
 const ADJ_REASONS = { in: ['Retour client', 'Correction', 'Don / échantillon reçu', 'Autre entrée'], out: ['Casse / perte', 'Vol', 'Usage interne', 'Retour fournisseur', 'Péremption', 'Autre sortie'] };
 
 // Tous les mouvements, du plus ancien au plus récent, avec le stock après chaque mouvement
@@ -550,6 +560,7 @@ function stockMovements() {
   for (const [kind, sign] of [['purchase', 1], ['sale', -1]]) {
     for (const d of db[KIND[kind].coll]) {
       d.lines.forEach((l, i) => mv.push({ key: `${d.id}-${i}`, date: d.date, createdAt: d.createdAt || 0, productId: l.productId, type: kind, qty: sign * num(l.qty), price: num(l.price), doc: d, label: `${KIND[kind].label} ${d.number}`, party: docPartyName(kind, d) }));
+      for (const r of d.returns || []) r.lines.forEach((l, i) => mv.push({ key: `${r.id}-${i}`, date: r.date, createdAt: r.createdAt || 0, productId: l.productId, type: kind === 'sale' ? 'retSale' : 'retPurchase', qty: -sign * num(l.qty), price: num(l.price), doc: d, docKind: kind, label: `Retour ${r.number} (${KIND[kind].label.toLowerCase()} ${d.number})`, party: docPartyName(kind, d) }));
     }
   }
   for (const a of db.adjustments) mv.push({ key: a.id, date: a.date, createdAt: a.createdAt || 0, productId: a.productId, type: 'adj', qty: num(a.qty), adj: a, label: a.reason || 'Ajustement', party: a.note || '' });
@@ -567,7 +578,7 @@ const productSource = (emptyLabel) => ({
 function mvRows(rows, showProduct = true) {
   return rows.map((m) => {
     const p = byId(db.products, m.productId), [tl, tc] = MV_TYPES[m.type];
-    const clickable = m.doc ? `class="clickable" data-action="viewDoc" data-kind="${m.type}" data-id="${m.doc.id}"` : '';
+    const clickable = m.doc ? `class="clickable" data-action="viewDoc" data-kind="${m.docKind || m.type}" data-id="${m.doc.id}"` : '';
     const actions = m.adj ? btnI('editAdj', 'edit', 'Modifier', `data-id="${m.adj.id}"`) + btnI('deleteAdj', 'trash', 'Supprimer', `data-id="${m.adj.id}"`, 'danger') : '';
     return `<tr ${clickable}>
       ${td('', showProduct ? `${esc(p?.name || '(supprimé)')} <span class="muted small" style="font-weight:400">· ${m.date ? fmtDate(m.date) : 'initial'}</span>` : (m.date ? fmtDate(m.date) : '—'), 'td-main')}
@@ -587,7 +598,7 @@ function viewStock() {
   const html = `
     <div class="toolbar">
       <div class="search">${combo({ src: 'stockProd', value: ui.sp, placeholder: 'Filtrer par produit…', attrs: 'data-filter="sp"' })}</div>
-      <select data-filter="st">${opts([['', 'Tous les mouvements'], ['in', 'Entrées'], ['out', 'Sorties'], ['purchase', 'Achats'], ['sale', 'Ventes'], ['adj', 'Ajustements']], ui.st)}</select>
+      <select data-filter="st">${opts([['', 'Tous les mouvements'], ['in', 'Entrées'], ['out', 'Sorties'], ['purchase', 'Achats'], ['sale', 'Ventes'], ['retSale', 'Retours clients'], ['retPurchase', 'Retours fournisseurs'], ['adj', 'Ajustements']], ui.st)}</select>
       <input type="date" data-filter="sf" value="${esc(ui.sf)}" title="Du">
       <input type="date" data-filter="sto" value="${esc(ui.sto)}" title="Au">
     </div>
@@ -794,6 +805,7 @@ function docForm(kind, id, preset = {}) {
         ${field('Remise (montant)', numInp('discount', d.discount, 'min="0" placeholder="0"'))}
         <div class="total-box"><span>Total</span><strong id="docTotal"></strong></div>
       </div>
+      ${doc && docReturned(doc) ? `<p class="hint">Retours déjà enregistrés sur ce document : <b>−${money(docReturned(doc))}</b> (déduits du total).</p>` : ''}
       ${doc ? `<p class="hint">Déjà réglé : <b>${money(docPaid(kind, doc))}</b>. Les paiements se gèrent depuis la fiche du document ou la trésorerie.</p>`
         : `<fieldset><legend>${kind === 'sale' ? 'Encaissement immédiat' : 'Paiement immédiat'}</legend><div class="form-grid">
             ${field('Montant payé', `<div class="input-row">${numInp('payAmount', '', 'min="0" placeholder="0"')}<button type="button" class="btn sm" id="payAll">Tout</button></div>`)}
@@ -914,7 +926,7 @@ function docView(kind, id) {
         ${d.lines.map((l) => { const pr = byId(db.products, l.productId); return `<tr><td>${esc(pr?.name || '(produit supprimé)')}</td><td class="num">${qty(l.qty)} ${esc(pr?.unit || '')}</td><td class="num">${money(l.price)}</td><td class="num">${money(lineTotal(l))}</td></tr>`; }).join('')}
       </tbody></table>
       <div class="totals">
-        ${num(d.discount) ? `<div><span>Sous-total</span><span>${money(docSubtotal(d))}</span></div><div><span>Remise</span><span>−${money(d.discount)}</span></div>` : ''}
+        ${num(d.discount) || docReturned(d) ? `<div><span>Sous-total</span><span>${money(docSubtotal(d))}</span></div>${num(d.discount) ? `<div><span>Remise</span><span>−${money(d.discount)}</span></div>` : ''}${docReturned(d) ? `<div><span>Retours</span><span>−${money(docReturned(d))}</span></div>` : ''}` : ''}
         <div class="grand"><span>Total</span><span>${money(t)}</span></div>
         <div><span>Payé</span><span class="pos">${money(p)}</span></div>
         <div><span>Reste</span><b class="${t - p > EPS ? 'neg' : ''}">${money(t - p)}</b></div>
@@ -922,8 +934,9 @@ function docView(kind, id) {
       </div>
       <h3 style="margin-top:16px">Paiements</h3>
       ${pays.length ? `<div class="list">${pays.map((x) => `<div class="list-item"><span class="grow">${fmtDate(x.date)} · ${esc(byId(db.wallets, x.walletId)?.name || '?')}${x.note ? ` <span class="muted small">— ${esc(x.note)}</span>` : ''}</span><span class="num">${money(x.amount)}</span>${btnI('deleteTx', 'trash', 'Supprimer le paiement', `data-id="${x.id}" data-reopen="${kind}:${d.id}"`, 'danger')}</div>`).join('')}</div>` : '<p class="muted small">Aucun paiement enregistré.</p>'}
-      ${d.note ? `<h3 style="margin-top:16px">Note</h3><p>${esc(d.note)}</p>` : ''}`,
-    footExtra: `${t - p > EPS ? `<button type="button" class="btn primary" data-action="payDoc" data-kind="${kind}" data-id="${d.id}">${icon('pay')} Paiement</button>` : ''}
+      ${d.note ? `<h3 style="margin-top:16px">Note</h3><p>${esc(d.note)}</p>` : ''}
+      ${docReturnsHtml(kind, d)}`,
+    footExtra: `<button type="button" class="btn" data-action="newReturn" data-kind="${kind}" data-id="${d.id}">${icon('undo')} Retour</button>${t - p > EPS ? `<button type="button" class="btn primary" data-action="payDoc" data-kind="${kind}" data-id="${d.id}">${icon('pay')} Paiement</button>` : ''}
       <button type="button" class="btn" data-action="printDoc" data-kind="${kind}" data-id="${d.id}">${icon('print')} Imprimer</button>
       <button type="button" class="btn" data-action="editDoc" data-kind="${kind}" data-id="${d.id}">${icon('edit')} Modifier</button>`,
   });
@@ -966,7 +979,7 @@ function printDoc(kind, id) {
       ${d.lines.map((l) => { const pr = byId(db.products, l.productId); return `<tr><td>${esc(pr?.name || '')}${pr?.ref ? ` <small>(${esc(pr.ref)})</small>` : ''}</td><td class="num">${qty(l.qty)} ${esc(pr?.unit || '')}</td><td class="num">${money(l.price)}</td><td class="num">${money(lineTotal(l))}</td></tr>`; }).join('')}
     </tbody></table>
     <div class="p-totals">
-      ${num(d.discount) ? `<div><span>Sous-total</span><span>${money(docSubtotal(d))}</span></div><div><span>Remise</span><span>−${money(d.discount)}</span></div>` : ''}
+      ${num(d.discount) || docReturned(d) ? `<div><span>Sous-total</span><span>${money(docSubtotal(d))}</span></div>${num(d.discount) ? `<div><span>Remise</span><span>−${money(d.discount)}</span></div>` : ''}${docReturned(d) ? `<div><span>Retours</span><span>−${money(docReturned(d))}</span></div>` : ''}` : ''}
       <div class="grand"><span>Total</span><span>${money(t)}</span></div>
       <div><span>Réglé</span><span>${money(p)}</span></div>
       <div><span>Reste à payer</span><span>${money(t - p)}</span></div>

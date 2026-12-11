@@ -557,3 +557,12 @@ body.locked .app { visibility: hidden; }
 /* Sélection multiple des ventes / achats : sommes */
 .bulk-sums { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; color: var(--muted); }
 .bulk-sums b { color: var(--text); margin-left: 4px; }
+
+/* Retours clients / fournisseurs */
+.quick.quick-2 { grid-template-columns: 1fr 1fr; }
+.ret-lines { display: grid; gap: 8px; margin-bottom: 10px; }
+.ret-line { display: grid; grid-template-columns: 1fr 210px 140px; gap: 10px; align-items: end; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; }
+.ret-line.done { opacity: .6; grid-template-columns: 1fr auto; align-items: center; }
+.ret-name { display: flex; flex-direction: column; gap: 2px; align-self: center; }
+.ret-line .input-row input { min-width: 0; }
+@media (max-width: 700px) { .ret-line { grid-template-columns: 1fr 1fr; } .ret-name { grid-column: 1 / -1; } }

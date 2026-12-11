@@ -155,13 +155,18 @@ function realizedProfit(from, to) {
   const byWallet = {}, docs = new Set(), ids = [], done = profitGroups();
   let cashed = 0, profit = 0;
   for (const t of db.transactions) {
-    if (t.docType !== 'sale' || t.type !== 'in' || (t.profitOf && done.has(t.profitOf))) continue;
+    if (t.docType !== 'sale' || (t.profitOf && done.has(t.profitOf))) continue;
     if ((from && t.date < from) || (to && t.date > to)) continue;
-    const d = byId(db.sales, t.docId), tot = d ? docTotal(d) : 0;
-    if (!tot) continue;
-    const p = (num(t.amount) * docMargin(d)) / tot;
+    const d = byId(db.sales, t.docId);
+    if (!d) continue;
+    // encaissement : part de marge ; remboursement d'un retour : la marge de l'article retourné est retirée
+    const r = t.type === 'out' && t.retId ? d.returns?.find((x) => x.id === t.retId) : null;
+    if (t.type === 'out' && !r) continue;
+    // ratio calculé sur la vente avant retours : les retours sont corrigés par leurs remboursements
+    const gTot = docSubtotal(d) - num(d.discount), gMargin = docMargin(d) + sum(d.returns || [], retMargin);
+    const p = r ? -(num(t.amount) * retMargin(r)) / (retTotal(r) || 1) : gTot > 0 ? (num(t.amount) * gMargin) / gTot : 0;
     byWallet[t.walletId] = (byWallet[t.walletId] || 0) + p;
-    cashed += num(t.amount); profit += p; docs.add(d.id); ids.push(t.id);
+    cashed += t.type === 'in' ? num(t.amount) : -num(t.amount); profit += p; docs.add(d.id); ids.push(t.id);
   }
   return { byWallet, ids, docs: docs.size, cashed: round2(cashed), profit: round2(profit) };
 }
