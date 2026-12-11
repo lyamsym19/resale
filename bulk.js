@@ -1,0 +1,165 @@
+/* ReSale — sélection multiple des produits et collecte des bénéfices */
+
+/* ------------------------ Sélection multiple ------------------------ */
+let psel = null;              // null : mode normal ; Set d'ids : mode sélection
+let productRowsVisible = [];  // ids des produits affichés (après filtres)
+
+function bulkBar(rows) {
+  const n = psel.size, all = rows.length && rows.every((p) => psel.has(p.id));
+  return `<div class="bulk-bar">
+    <b>${n} sélectionné${n > 1 ? 's' : ''}</b>
+    <button type="button" class="btn sm" data-action="selAll">${all ? 'Aucun' : `Tout (${rows.length})`}</button>
+    <span class="spacer"></span>
+    <button type="button" class="btn sm" data-action="bulkCat" ${n ? '' : 'disabled'}>${icon('edit')}<span>Catégorie</span></button>
+    <button type="button" class="btn sm danger" data-action="bulkDelete" ${n ? '' : 'disabled'}>${icon('trash')}<span>Supprimer</span></button>
+    <button type="button" class="icon-btn" data-action="selDone" title="Terminer" aria-label="Terminer">${icon('x')}</button>
+  </div>`;
+}
+const productUsed = (id) => [...db.sales, ...db.purchases].some((x) => x.lines.some((l) => l.productId === id)) || db.adjustments.some((a) => a.productId === id);
+function selStart(id) { psel = new Set(id ? [id] : []); render(); }
+function selEnd() { psel = null; render(); }
+
+function bulkCategory() {
+  const ids = [...psel], cats = [...new Set(db.products.map((x) => x.category).filter(Boolean))].sort();
+  const curr = [...new Set(ids.map((id) => byId(db.products, id)?.category || ''))];
+  openModal({
+    title: `Changer la catégorie (${ids.length} produit${ids.length > 1 ? 's' : ''})`,
+    body: `<div class="form-grid">
+      ${field('Nouvelle catégorie', inp('category', curr.length === 1 ? curr[0] : '', 'list="bulkCatList" autocomplete="off" placeholder="Choisir ou saisir une catégorie"') + `<datalist id="bulkCatList">${cats.map((c) => `<option value="${esc(c)}">`).join('')}</datalist>`, 'full')}
+    </div>
+    <p class="hint">Laissez vide pour retirer la catégorie des produits sélectionnés.</p>`,
+    submitLabel: 'Appliquer',
+    onSubmit(f) {
+      // Réutilise l'orthographe d'une catégorie existante (majuscules, accents)
+      const c = cats.find((x) => norm(x) === norm(f.category)) || f.category;
+      let n = 0;
+      for (const id of ids) { const p = byId(db.products, id); if (p && (p.category || '') !== c) { p.category = c; n++; } }
+      psel = null; commit();
+      toast(n ? `Catégorie ${c ? `« ${c} »` : 'retirée'} : ${n} produit${n > 1 ? 's' : ''} modifié${n > 1 ? 's' : ''}` : 'Aucun changement');
+    },
+  });
+}
+
+function bulkDelete() {
+  const ids = [...psel], used = ids.filter(productUsed), free = ids.filter((id) => !productUsed(id));
+  if (!free.length) return toast(`${used.length > 1 ? 'Ces produits sont utilisés' : 'Ce produit est utilisé'} dans des ventes, achats ou ajustements : suppression impossible`, 'bad');
+  const names = free.slice(0, 5).map((id) => `• ${byId(db.products, id)?.name}`).join('\n') + (free.length > 5 ? `\n… et ${free.length - 5} autre(s)` : '');
+  const warn = used.length ? `\n\n${used.length} produit(s) déjà utilisé(s) dans des ventes, achats ou ajustements seront conservés.` : '';
+  if (!confirm(`Supprimer ${free.length} produit${free.length > 1 ? 's' : ''} ? Cette action est irréversible.\n\n${names}${warn}`)) return;
+  const del = new Set(free);
+  db.products = db.products.filter((p) => !del.has(p.id));
+  psel = null; commit();
+  toast(`${free.length} produit${free.length > 1 ? 's' : ''} supprimé${free.length > 1 ? 's' : ''}${used.length ? ` · ${used.length} conservé(s)` : ''}`);
+}
+
+Object.assign(ACTIONS, {
+  selStart: () => selStart(),
+  selDone: () => selEnd(),
+  toggleSel: (d) => { psel.has(d.id) ? psel.delete(d.id) : psel.add(d.id); refreshList(); },
+  selAll: () => {
+    const all = productRowsVisible.every((id) => psel.has(id));
+    productRowsVisible.forEach((id) => (all ? psel.delete(id) : psel.add(id)));
+    refreshList();
+  },
+  bulkCat: () => psel?.size && bulkCategory(),
+  bulkDelete: () => psel?.size && bulkDelete(),
+  collectProfit: () => profitForm(),
+});
+// Appui long (téléphone) ou clic droit sur un produit : démarre la sélection
+document.addEventListener('contextmenu', (e) => {
+  const tr = e.target.closest('tr[data-pid]');
+  if (!tr || psel || e.target.closest('button, a')) return;
+  e.preventDefault();
+  selStart(tr.dataset.pid);
+});
+// Quitter la page Produits annule la sélection
+window.addEventListener('hashchange', () => { if (psel && !location.hash.startsWith('#/products')) psel = null; });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && psel && !modal.open) selEnd(); });
+
+/* ------------------------ Collecte des bénéfices ------------------------ */
+// Bénéfice encaissé : pour chaque paiement d'une vente, la part de marge correspondante
+// (paiement × marge / total de la vente), regroupée par portefeuille d'encaissement.
+// Un paiement déjà collecté porte profitOf = id de la collecte ; si les transferts de
+// cette collecte sont supprimés, le paiement redevient disponible.
+const profitGroups = () => new Set(db.transactions.filter((t) => t.profit?.group).map((t) => t.profit.group));
+function realizedProfit(from, to) {
+  const byWallet = {}, docs = new Set(), ids = [], done = profitGroups();
+  let cashed = 0, profit = 0;
+  for (const t of db.transactions) {
+    if (t.docType !== 'sale' || t.type !== 'in' || (t.profitOf && done.has(t.profitOf))) continue;
+    if ((from && t.date < from) || (to && t.date > to)) continue;
+    const d = byId(db.sales, t.docId), tot = d ? docTotal(d) : 0;
+    if (!tot) continue;
+    const p = (num(t.amount) * docMargin(d)) / tot;
+    byWallet[t.walletId] = (byWallet[t.walletId] || 0) + p;
+    cashed += num(t.amount); profit += p; docs.add(d.id); ids.push(t.id);
+  }
+  return { byWallet, ids, docs: docs.size, cashed: round2(cashed), profit: round2(profit) };
+}
+const profitTxs = () => db.transactions.filter((t) => t.profit);
+const lastProfit = () => profitTxs().sort(sortDesc)[0];
+const firstSaleDate = () => db.sales.reduce((m, d) => (!m || (d.date && d.date < m) ? d.date : m), '') || today();
+
+function profitForm() {
+  const last = lastProfit();
+  const defTarget = db.wallets.find((w) => /b[ée]n[ée]f/i.test(w.name))?.id || '__new';
+  openModal({
+    title: 'Collecter les bénéfices des ventes',
+    submitLabel: 'Transférer',
+    body: `<p class="hint">Calcule le bénéfice des produits vendus et <b>encaissés</b> sur la période (prix de vente − prix d'achat), puis le transfère depuis les portefeuilles où l'argent est entré vers le portefeuille de votre choix.</p>
+      <div class="form-grid">
+        ${field('Du', inp('from', firstSaleDate(), 'type="date" required'))}
+        ${field('Au', inp('to', today(), 'type="date" required'))}
+        ${field('Vers le portefeuille *', sel('target', [...walletOpts(), ['__new', '+ Nouveau portefeuille « Bénéfices »']], defTarget), 'full')}
+      </div>
+      <p class="hint">Les paiements déjà collectés ne sont jamais comptés deux fois.${last ? ` Dernière collecte : <b>${fmtDate(last.date)}</b>.` : ''}</p>
+      <div id="profitBox"></div>
+      ${field('Note', inp('note', ''), 'full')}`,
+    onMount(form) {
+      const box = $('#profitBox', form);
+      const upd = () => {
+        const { from, to, target } = form.elements;
+        const r = realizedProfit(from.value, to.value);
+        const src = Object.entries(r.byWallet).filter(([, v]) => round2(v) !== 0);
+        box.innerHTML = `<div class="chips">
+            <div class="chip">Ventes encaissées<b>${r.docs}</b></div>
+            <div class="chip">Encaissé<b>${money(r.cashed)}</b></div>
+            <div class="chip">Bénéfice<b class="${r.profit < 0 ? 'neg' : 'pos'}">${money(r.profit)}</b></div>
+          </div>
+          ${!src.length ? '<p class="hint">Aucun bénéfice encaissé sur cette période.</p>' : `<div class="profit-src">${src.map(([wid, v]) => {
+            const w = byId(db.wallets, wid), same = wid === target.value, bal = w ? walletBalance(w) : 0;
+            return `<div class="profit-row"><span>${esc(w?.name || '?')} <span class="muted small">(solde ${money(bal)})</span></span>
+              ${same ? '<span class="muted small">déjà dans ce portefeuille</span>' : `<input type="number" step="any" min="0" name="amt_${wid}" value="${Math.max(0, round2(v))}" inputmode="decimal">`}</div>`;
+          }).join('')}</div>`}`;
+      };
+      form.elements.from.addEventListener('change', upd);
+      form.elements.to.addEventListener('change', upd);
+      form.elements.target.addEventListener('change', upd);
+      upd();
+    },
+    onSubmit(f) {
+      if (!f.from || !f.to || f.from > f.to) { toast('Période invalide', 'bad'); return false; }
+      const moves = Object.entries(f).filter(([k, v]) => k.startsWith('amt_') && num(v) > 0).map(([k, v]) => [k.slice(4), round2(num(v))]);
+      if (!moves.length) { toast('Aucun montant à transférer', 'warn'); return false; }
+      const short = moves.filter(([wid, a]) => walletBalance(byId(db.wallets, wid)) < a - EPS).map(([wid]) => byId(db.wallets, wid)?.name);
+      if (short.length && !confirm(`Solde insuffisant dans : ${short.join(', ')}.\nTransférer quand même ?`)) return false;
+      let target = f.target;
+      if (target === '__new') { target = uid(); db.wallets.push({ id: target, name: 'Bénéfices', type: 'other', initial: 0 }); }
+      const group = uid(), r = realizedProfit(f.from, f.to);
+      const note = f.note || `Bénéfices des ventes du ${fmtDate(f.from)} au ${fmtDate(f.to)}`;
+      for (const [wid, a] of moves) {
+        if (wid === target) continue;
+        addTx({ date: f.to > today() ? today() : f.to, type: 'transfer', walletId: wid, toWalletId: target, amount: a, category: 'Bénéfices', note, profit: { from: f.from, to: f.to, group } });
+      }
+      if (profitGroups().has(group)) r.ids.forEach((id) => { const t = byId(db.transactions, id); if (t) t.profitOf = group; });
+      commit();
+      toast(`${moneyTxt(sum(moves, ([, a]) => a))} transféré(s) vers « ${byId(db.wallets, target)?.name} »`);
+    },
+  });
+}
+
+// Bouton « Bénéfices » aussi dans la liste des ventes
+{
+  const base = ROUTES.sales;
+  ROUTES.sales = (...a) => { const v = base(...a); v.actions = `<button class="btn" data-action="collectProfit" title="Collecter les bénéfices dans un portefeuille">${icon('coins')}<span class="lbl">Bénéfices</span></button>` + (v.actions || ''); return v; };
+}

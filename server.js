@@ -172,6 +172,7 @@ const STATIC = {
   '/app.js': 'text/javascript; charset=utf-8',
   '/import.js': 'text/javascript; charset=utf-8',
   '/extras.js': 'text/javascript; charset=utf-8',
+  '/bulk.js': 'text/javascript; charset=utf-8',
   '/accounts.js': 'text/javascript; charset=utf-8',
   '/config.js': 'text/javascript; charset=utf-8',
   '/sw.js': 'text/javascript; charset=utf-8',

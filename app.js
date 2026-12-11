@@ -54,6 +54,8 @@ const ICONS = {
   sun: 'M12 17a5 5 0 100-10 5 5 0 000 10zM12 1v2M12 21v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M1 12h2M21 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4',
   moon: 'M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z',
   auto: 'M12 2a10 10 0 100 20V2z M12 2a10 10 0 010 20',
+  check: 'M20 6L9 17l-5-5',
+  coins: 'M12 8a8 3 0 100-6 8 3 0 000 6zM4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6',
   archive: 'M21 8v13H3V8M1 3h22v5H1zM10 12h4',
 };
 const icon = (n) => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICONS[n]}"/></svg>`;
@@ -492,19 +494,20 @@ function viewProducts() {
       .filter((p) => (!q || norm(`${p.name} ${p.ref} ${p.category}`).includes(q)) && (!ui.pc || p.category === ui.pc)
         && (!ui.ps || (ui.ps === 'low' ? sm[p.id] <= num(p.minStock) : sm[p.id] <= 0)))
       .sort(byName);
+    productRowsVisible = rows.map((p) => p.id);
     if (!db.products.length) return empty('box', 'Aucun produit pour le moment.', `<button class="btn primary" data-action="editProduct">${icon('plus')} Ajouter un produit</button>`);
     if (!rows.length) return empty('box', 'Aucun résultat.');
-    return table(['Produit', 'Réf.', 'Catégorie', 'Prix achat#', 'Prix vente#', 'Marge#', 'Stock#', ''], rows.map((p) => {
+    return (psel ? bulkBar(rows) : '') + table(['Produit', 'Réf.', 'Catégorie', 'Prix achat#', 'Prix vente#', 'Marge#', 'Stock#', ''], rows.map((p) => {
       const s = sm[p.id], cls = s <= 0 ? 'bad' : s <= num(p.minStock) ? 'warn' : 'ok';
-      const mg = num(p.sellPrice) - num(p.buyPrice);
-      return `<tr class="clickable" data-action="go" data-href="#/products/${p.id}">${td('', esc(p.name), 'td-main')}${td('Réf.', esc(p.ref || '—'))}${td('Catégorie', esc(p.category || '—'))}
+      const mg = num(p.sellPrice) - num(p.buyPrice), on = psel?.has(p.id);
+      return `<tr class="clickable ${on ? 'sel' : ''}" data-pid="${p.id}" ${psel ? `data-action="toggleSel" data-id="${p.id}"` : `data-action="go" data-href="#/products/${p.id}"`}>${td('', (psel ? `<span class="sel-box">${on ? icon('check') : ''}</span>` : '') + esc(p.name), 'td-main')}${td('Réf.', esc(p.ref || '—'))}${td('Catégorie', esc(p.category || '—'))}
         ${td('Prix achat', money(p.buyPrice), 'num')}${td('Prix vente', money(p.sellPrice), 'num')}
         ${td('Marge', `${money(mg)}${num(p.sellPrice) ? ` <span class="muted small">(${Math.round((mg / num(p.sellPrice)) * 100)} %)</span>` : ''}`, 'num')}
         ${td('Stock', `<span class="badge ${cls}">${qty(s)} ${esc(p.unit || '')}</span>`, 'num')}
-        ${td('', btnI('go', 'layers', 'Mouvements', `data-href="#/products/${p.id}"`) + btnI('adjustStock', 'plus', 'Ajuster le stock', `data-product="${p.id}"`) + btnI('editProduct', 'edit', 'Modifier', `data-id="${p.id}"`) + btnI('deleteProduct', 'trash', 'Supprimer', `data-id="${p.id}"`, 'danger'), 'td-actions')}</tr>`;
+        ${psel ? td('', '') : td('', btnI('go', 'layers', 'Mouvements', `data-href="#/products/${p.id}"`) + btnI('adjustStock', 'plus', 'Ajuster le stock', `data-product="${p.id}"`) + btnI('editProduct', 'edit', 'Modifier', `data-id="${p.id}"`) + btnI('deleteProduct', 'trash', 'Supprimer', `data-id="${p.id}"`, 'danger'), 'td-actions')}</tr>`;
     }));
   };
-  return { title: 'Produits', html, list, actions: `<button class="btn" data-action="importOpen" data-kind="products" title="Importer depuis Excel / CSV">${icon('upload')}<span class="lbl">Importer</span></button><button class="btn primary" data-action="editProduct">${icon('plus')}<span class="lbl">Produit</span></button>` };
+  return { title: 'Produits', html, list, actions: `${db.products.length ? `<button class="btn ${psel ? 'primary' : ''}" data-action="${psel ? 'selDone' : 'selStart'}" title="Sélection multiple">${icon('check')}<span class="lbl">${psel ? 'Terminer' : 'Sélectionner'}</span></button>` : ''}<button class="btn" data-action="importOpen" data-kind="products" title="Importer depuis Excel / CSV">${icon('upload')}<span class="lbl">Importer</span></button><button class="btn primary" data-action="editProduct">${icon('plus')}<span class="lbl">Produit</span></button>` };
 }
 
 function productForm(id) {
@@ -1117,10 +1120,11 @@ function viewTreasury() {
       <button class="card wallet add" data-action="editWallet">${icon('plus')} Portefeuille</button>
     </div>
     <div class="chips"><div class="chip">Solde total<b>${money(total)}</b></div></div>
-    <div class="quick quick-3">
+    <div class="quick quick-4">
       <button class="btn ok" data-action="newTx" data-type="in">${icon('in')} Encaissement</button>
       <button class="btn danger" data-action="newTx" data-type="out">${icon('out')} Décaissement</button>
       <button class="btn" data-action="newTx" data-type="transfer">${icon('swap')} Transfert</button>
+      <button class="btn" data-action="collectProfit">${icon('coins')} Bénéfices</button>
     </div>
     <div class="toolbar">
       <input class="search" type="search" placeholder="Rechercher (libellé, catégorie, tiers…)" data-filter="tq" value="${esc(ui.tq)}">
