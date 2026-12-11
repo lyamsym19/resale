@@ -578,3 +578,9 @@ body.locked .app { visibility: hidden; }
 /* Catégories de dépenses */
 .cat-tree .row.top .grow b { font-size: 15px; }
 .cat-tree .row .grow { flex: 1; min-width: 0; }
+/* Compte obligatoire quand la synchronisation est active */
+.spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--border); border-top-color: var(--primary); border-radius: 50%; vertical-align: -2px; margin-right: 6px; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.setup-warn { text-align: left; background: color-mix(in srgb, var(--warn, #b7791f) 12%, transparent); border-radius: 10px; padding: 10px 12px; margin: 10px 0; }
+.setup-warn .btn { margin-top: 8px; width: 100%; }
+.setup-box form input { margin-bottom: 8px; }

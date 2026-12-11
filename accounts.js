@@ -524,6 +524,97 @@ Object.assign(ACTIONS, {
   disableQuick: (d) => disableQuick(d.kind),
 });
 
+/* ------------- Compte ReSale obligatoire quand la synchronisation est active -------------
+   Être connecté à Google (ou au serveur) ne suffit pas pour ouvrir ReSale : il faut un compte
+   ReSale (nom d'utilisateur + mot de passe). Avant de proposer d'en créer un, on attend la
+   première synchronisation pour récupérer les comptes déjà créés sur un autre appareil. */
+const needsSetup = () => !usersOn() && syncOn();
+let syncCheckedOnce = false, setupScreen = '';
+const syncChecking = () => needsSetup() && !syncCheckedOnce && navigator.onLine && (syncState === 'syncing' || syncState === 'pending');
+
+const baseAuthBlocked = authBlocked;
+authBlocked = function () {
+  if (needsSetup()) { currentUser = null; return true; }
+  return baseAuthBlocked();
+};
+const loginScreen = showLogin;
+showLogin = function (msg = '', opts) {
+  if (needsSetup()) return showSetup();
+  setupScreen = '';
+  return loginScreen(msg, opts);
+};
+function showSetup() {
+  locked = true;
+  if (modal.open) closeModal(true);
+  document.body.classList.add('locked'); document.body.classList.remove('menu-open');
+  $('#view').innerHTML = '';
+  const box = $('#lock'), who = sync.mode === 'drive' ? `Google (${esc(sync.user)})` : `serveur (${esc(sync.user)})`;
+  if (syncChecking()) {
+    setupScreen = 'checking';
+    box.innerHTML = `<div class="lock-box"><img src="icon.svg" alt=""><h2>${esc(db.settings.company || 'ReSale')}</h2>
+      <p class="muted small"><span class="spinner"></span> Recherche de vos comptes ReSale sur ${who}…</p></div>`;
+    box.hidden = false;
+    return;
+  }
+  setupScreen = 'form';
+  const cantCheck = !syncCheckedOnce || syncState === 'auth' || syncState === 'offline' || syncState === 'error';
+  box.innerHTML = `<div class="lock-box setup-box">
+    <img src="icon.svg" alt="">
+    <h2>${esc(db.settings.company || 'ReSale')}</h2>
+    <p class="small" style="margin:4px 0 2px">Connecté à ${who}, mais <b>aucun compte ReSale</b> n'existe encore.</p>
+    <p class="muted small" style="margin-top:0">La connexion Google sert à synchroniser vos données ; pour ouvrir ReSale, créez votre compte (nom d'utilisateur + mot de passe). Il sera valable sur tous vos appareils.</p>
+    ${cantCheck ? `<div class="setup-warn small">Vos comptes n'ont pas pu être vérifiés${syncState === 'offline' ? ' (hors ligne)' : syncState === 'auth' ? " (autorisation Google expirée)" : ''}. Si vous avez déjà créé un compte sur un autre appareil, récupérez-le d'abord :
+      <button type="button" class="btn" id="setupSync">${icon('download')} Récupérer mes comptes</button></div>` : ''}
+    <form id="setupForm" autocomplete="on">
+      <input name="name" placeholder="Votre nom (ex. Karim)" required aria-label="Nom affiché">
+      <input name="username" placeholder="Nom d'utilisateur" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required aria-label="Nom d'utilisateur">
+      <input name="password" type="password" placeholder="Mot de passe (6 caractères min.)" autocomplete="new-password" required aria-label="Mot de passe">
+      <input name="confirm" type="password" placeholder="Confirmer le mot de passe" autocomplete="new-password" required aria-label="Confirmer le mot de passe">
+      <label class="check remember"><input type="checkbox" name="remember"> Se souvenir de moi (${REMEMBER_DAYS} jours)</label>
+      <div class="err" id="loginErr"></div>
+      <button class="btn primary" type="submit">${icon('user')} Créer mon compte administrateur</button>
+    </form>
+  </div>`;
+  box.hidden = false;
+  $('#setupSync') && ($('#setupSync').onclick = () => { syncCheckedOnce = false; ACTIONS.syncNow(); });
+  setTimeout(() => $('#setupForm input')?.focus(), 50);
+  $('#setupForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target, err = $('#loginErr'), username = normUser(f.username.value);
+    if (!f.name.value.trim() || !username) return (err.textContent = 'Nom et nom d\'utilisateur obligatoires');
+    if (!/^[a-z0-9._@-]{2,40}$/.test(username)) return (err.textContent = "Nom d'utilisateur : lettres, chiffres, . _ - @ (sans espace)");
+    const p = pwProblem(f.password.value, f.confirm.value); if (p) return (err.textContent = p);
+    if (usersOn()) return showLogin('Un compte existe déjà : connectez-vous');
+    $('button[type=submit]', f).disabled = true;
+    const nu = { id: uid(), createdAt: Date.now(), name: f.name.value.trim(), username, role: 'admin', active: true, ...(await makePassword(f.password.value)) };
+    db.users.push(nu);
+    delete prefs.lock; prefs.lastUser = username; prefs.rememberMe = f.remember.checked; savePrefs();
+    writeSession(nu, f.remember.checked);
+    save(); setupScreen = ''; unlock();
+    toast('Compte créé : il sera demandé à chaque ouverture, sur tous vos appareils');
+  };
+}
+// Suit la synchronisation : passe de « recherche » au formulaire, ou à la connexion si des comptes arrivent
+const baseSetSyncState = setSyncState;
+setSyncState = function (s) {
+  baseSetSyncState(s);
+  if (s === 'syncing' && needsSetup() && !setupScreen) syncCheckedOnce = false; // synchro qui démarre : attendre ses comptes
+  if (['ok', 'error', 'offline', 'auth'].includes(s)) syncCheckedOnce = true;
+  if (!setupScreen) {
+    // ReSale ouvert sans compte et la synchronisation vient d'être activée : verrouiller
+    if (!locked && needsSetup()) showSetup();
+    return;
+  }
+  if (usersOn()) { setupScreen = ''; showLogin('Compte récupéré : connectez-vous'); }
+  else if (!needsSetup()) { setupScreen = ''; unlock(); }
+  else if ((setupScreen === 'checking') !== syncChecking()) showSetup();
+};
+const baseInitLock = initLock;
+initLock = function () {
+  if (needsSetup()) { updateLockButton(); return showSetup(); }
+  return baseInitLock();
+};
+
 /* -------------------------------- Démarrage -------------------------------- */
 applyTheme();
 migrateExpenses();
