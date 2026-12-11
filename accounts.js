@@ -328,7 +328,7 @@ document.addEventListener('change', (e) => {
 const fullSettings = ROUTES.settings;
 ROUTES.settings = () => {
   if (isAdmin()) return fullSettings();
-  return { title: 'Paramètres', html: appearanceCard() + securityCard() + '<p class="hint">Les autres réglages (synchronisation, sauvegardes, entreprise) sont réservés aux administrateurs.</p>' };
+  return { title: 'Paramètres', html: appearanceCard() + securityCard() + expenseCatsCard() + '<p class="hint">Les autres réglages (synchronisation, sauvegardes, entreprise) sont réservés aux administrateurs.</p>' };
 };
 const adminOnly = (fn) => (...a) => (isAdmin() ? fn(...a) : toast('Action réservée aux administrateurs', 'warn'));
 for (const k of ['resetData', 'loadDemo', 'restoreBackup', 'restoreDriveBackup', 'syncLogout', 'driveConnect', 'manageUsers', 'backupNow']) if (ACTIONS[k]) ACTIONS[k] = adminOnly(ACTIONS[k]);
@@ -350,6 +350,178 @@ Object.assign(ACTIONS, {
   myPassword: () => myPasswordForm(),
   lockNow: () => lockNow(),
   forgotPassword: () => { const b = $('#forgotBox'); if (b) b.hidden = !b.hidden; },
+});
+
+/* --------------------- Déverrouillage rapide (téléphone) ---------------------
+   Sur téléphone, après une première connexion par mot de passe, l'utilisateur peut
+   activer sur CET appareil : empreinte / Face ID (WebAuthn, capteur du téléphone)
+   et/ou un code PIN. Sur PC, seule la connexion par mot de passe est proposée.
+   prefs.quick = { uid, pwv, pin: { salt, iter, hash, len }, bio: { id }, fails } */
+ICONS.finger = 'M12 11v3a8 8 0 01-1.5 4.7M8.5 9.5A4 4 0 0116 11v1.5M16 16a14 14 0 01-1 4M5 15.5V11a7 7 0 0112.6-4.2M19 11v1.5M9 13v1a5 5 0 01-1.6 3.7';
+const isPhone = () => /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (matchMedia('(pointer: coarse)').matches && !matchMedia('(pointer: fine)').matches);
+const fromB64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+async function bioAvailable() {
+  try { return !!window.PublicKeyCredential && window.isSecureContext && await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable(); } catch { return false; }
+}
+// Valide seulement pour le même compte et le même mot de passe (un changement de mot de passe l'annule)
+const quickFor = (u) => { const q = prefs.quick; return q && u && u.active !== false && q.uid === u.id && q.pwv === u.pwv && (q.pin || q.bio) ? q : null; };
+const QUICK_MAX_FAILS = 5;
+
+// Après une connexion par mot de passe, le déverrouillage rapide du même compte est réactivé
+const baseWriteSession = writeSession;
+writeSession = function (u, remember) {
+  baseWriteSession(u, remember);
+  if (prefs.quick?.uid === u.id && prefs.quick.pwv !== u.pwv) { prefs.quick.pwv = u.pwv; prefs.quick.fails = 0; savePrefs(); }
+};
+
+const showPasswordLogin = showLogin;
+showLogin = function (msg = '', { password = false } = {}) {
+  const u = activeUsers().find((x) => normUser(x.username) === normUser(prefs.lastUser));
+  const q = !password && isPhone() && quickFor(u);
+  if (!q) return showPasswordLogin(msg);
+  locked = true;
+  if (modal.open) closeModal(true);
+  document.body.classList.add('locked'); document.body.classList.remove('menu-open');
+  $('#view').innerHTML = '';
+  const box = $('#lock');
+  box.innerHTML = `<div class="lock-box quick-box">
+    <img src="icon.svg" alt="">
+    <h2>${esc(db.settings.company || 'ReSale')}</h2>
+    <div class="avatar big">${esc((u.name || u.username).trim().slice(0, 1).toUpperCase())}</div>
+    <p style="margin:6px 0 0"><b>${esc(u.name || u.username)}</b> <span class="muted small">@${esc(u.username)}</span></p>
+    <p class="muted small">${esc(msg || 'Déverrouillez pour continuer')}</p>
+    ${q.bio ? `<button type="button" class="btn primary" id="bioBtn">${icon('finger')} Empreinte / Face ID</button>` : ''}
+    ${q.pin ? `<form id="pinForm"><input id="pinIn" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="${q.pin.len}" autocomplete="off" placeholder="Code PIN (${q.pin.len} chiffres)" aria-label="Code PIN"></form>` : ''}
+    <div class="err" id="loginErr"></div>
+    <button type="button" class="linkish" id="usePw">Utiliser le mot de passe</button>
+  </div>`;
+  box.hidden = false;
+  const err = $('#loginErr');
+  const done = () => {
+    q.fails = 0; savePrefs();
+    writeSession(u, !!prefs.rememberMe);
+    unlock();
+    toast(`Bonjour ${u.name || u.username} !`);
+  };
+  $('#usePw').onclick = () => showLogin(msg, { password: true });
+  if (q.pin) {
+    const inp = $('#pinIn');
+    let busy = false;
+    inp.addEventListener('input', async () => {
+      inp.value = inp.value.replace(/\D/g, '');
+      if (busy || inp.value.length < q.pin.len) return;
+      busy = true;
+      const ok = (await hashSecret(inp.value, q.pin.salt, q.pin.iter)) === q.pin.hash;
+      busy = false;
+      if (ok) return done();
+      q.fails = (q.fails || 0) + 1; inp.value = '';
+      if (q.fails >= QUICK_MAX_FAILS) {
+        delete q.pin; if (!q.bio) delete prefs.quick; savePrefs();
+        return showLogin('Trop d\'essais : code PIN désactivé, connectez-vous avec votre mot de passe', { password: true });
+      }
+      savePrefs();
+      err.textContent = `Code PIN incorrect (${QUICK_MAX_FAILS - q.fails} essai${QUICK_MAX_FAILS - q.fails > 1 ? 's' : ''} restant${QUICK_MAX_FAILS - q.fails > 1 ? 's' : ''})`;
+      inp.classList.remove('shake'); void inp.offsetWidth; inp.classList.add('shake');
+    });
+    $('#pinForm').onsubmit = (e) => e.preventDefault();
+  }
+  const bio = async (auto) => {
+    try {
+      await navigator.credentials.get({ publicKey: {
+        challenge: crypto.getRandomValues(new Uint8Array(32)),
+        allowCredentials: [{ type: 'public-key', id: fromB64(q.bio.id), transports: ['internal'] }],
+        userVerification: 'required', timeout: 60000,
+      } });
+      done();
+    } catch (e) {
+      if (!auto) err.textContent = e?.name === 'NotAllowedError' ? 'Vérification annulée' : `Empreinte / Face ID indisponible${e?.message ? ` : ${e.message}` : ''}`;
+      if (!q.pin) $('#bioBtn')?.focus(); else if (auto) $('#pinIn')?.focus();
+    }
+  };
+  if (q.bio) { $('#bioBtn').onclick = () => bio(false); setTimeout(() => bio(true), 300); }
+  else setTimeout(() => $('#pinIn')?.focus(), 50);
+};
+
+// Confirmation par mot de passe avant d'activer un déverrouillage rapide
+function askPassword(title, intro, then, extra = '') {
+  const u = currentUser; if (!u) return;
+  openModal({
+    title, submitLabel: 'Activer',
+    body: `<p class="hint" style="margin-top:0">${intro}</p><div class="form-grid">
+      ${field('Mot de passe du compte *', '<input name="current" type="password" required autocomplete="current-password">', 'full')}${extra}</div>`,
+    onSubmit(f) {
+      (async () => {
+        if ((await hashSecret(f.current, u.salt, u.iter)) !== u.hash) return toast('Mot de passe incorrect', 'bad');
+        await then(f);
+      })();
+      return false;
+    },
+  });
+}
+const quickBase = () => (prefs.quick?.uid === currentUser.id ? prefs.quick : { uid: currentUser.id });
+function setupPin() {
+  askPassword('Code PIN sur ce téléphone', 'Le code PIN (4 à 6 chiffres) remplace le mot de passe pour déverrouiller ReSale <b>sur ce téléphone uniquement</b>. Après 5 erreurs, il est désactivé.', async (f) => {
+    if (!/^\d{4,6}$/.test(f.pin)) return toast('Le code PIN doit contenir 4 à 6 chiffres', 'bad');
+    if (f.pin !== f.pin2) return toast('Les deux codes ne correspondent pas', 'bad');
+    if (/^(\d)\1+$/.test(f.pin) || '0123456789'.includes(f.pin) || '9876543210'.includes(f.pin)) return toast('Code trop simple (ex. 1111 ou 1234) : choisissez-en un autre', 'bad');
+    const salt = b64(crypto.getRandomValues(new Uint8Array(16))), iter = 100000;
+    prefs.quick = { ...quickBase(), pwv: currentUser.pwv, fails: 0, pin: { salt, iter, hash: await hashSecret(f.pin, salt, iter), len: f.pin.length } };
+    savePrefs(); closeModal(); render(); toast('Code PIN activé sur ce téléphone');
+  }, `${field('Nouveau code PIN *', '<input name="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" required autocomplete="off">')}
+     ${field('Confirmer le code *', '<input name="pin2" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" required autocomplete="off">')}`);
+}
+async function setupBio() {
+  if (!(await bioAvailable())) return toast("Ce téléphone ou ce navigateur ne propose pas l'empreinte / Face ID pour ReSale", 'warn');
+  askPassword('Empreinte / Face ID', "Vous pourrez déverrouiller ReSale avec l'empreinte ou le visage enregistrés <b>sur ce téléphone</b>. Aucune donnée biométrique n'est transmise à ReSale : la vérification est faite par le téléphone.", async () => {
+    try {
+      const u = currentUser;
+      const cred = await navigator.credentials.create({ publicKey: {
+        challenge: crypto.getRandomValues(new Uint8Array(32)),
+        rp: { name: 'ReSale', id: location.hostname },
+        user: { id: crypto.getRandomValues(new Uint8Array(16)), name: u.username, displayName: u.name || u.username },
+        pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+        authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'discouraged' },
+        timeout: 60000, attestation: 'none',
+      } });
+      prefs.quick = { ...quickBase(), pwv: u.pwv, fails: 0, bio: { id: b64(new Uint8Array(cred.rawId)) } };
+      savePrefs(); closeModal(); render(); toast('Empreinte / Face ID activé sur ce téléphone');
+    } catch (e) { toast(e?.name === 'NotAllowedError' ? 'Activation annulée' : `Impossible d'activer : ${e?.message || e}`, 'bad'); }
+  });
+}
+function disableQuick(kind) {
+  const q = prefs.quick; if (!q) return;
+  delete q[kind]; if (!q.pin && !q.bio) delete prefs.quick;
+  savePrefs(); render(); if (modal.open) userMenu();
+  toast(kind === 'pin' ? 'Code PIN désactivé' : 'Empreinte / Face ID désactivé');
+}
+function quickUnlockHtml() {
+  if (!currentUser || !isPhone()) return '';
+  const q = quickFor(currentUser);
+  return `<div class="quick-unlock"><b>Déverrouillage rapide sur ce téléphone</b>
+    <p class="small muted" style="margin:4px 0 8px">Au lieu du mot de passe : ${q ? [q.bio && 'empreinte / Face ID', q.pin && `code PIN (${q.pin.len} chiffres)`].filter(Boolean).join(' + ') + ' activé(s).' : 'aucun pour le moment.'}</p>
+    <div class="actions-row">
+      ${q?.bio ? `<button class="btn" data-action="disableQuick" data-kind="bio">${icon('finger')} Désactiver l'empreinte</button>` : `<button class="btn" data-action="setupBio">${icon('finger')} Empreinte / Face ID</button>`}
+      ${q?.pin ? `<button class="btn" data-action="setupPin">${icon('lock')} Changer le code PIN</button><button class="btn" data-action="disableQuick" data-kind="pin">Supprimer le PIN</button>` : `<button class="btn" data-action="setupPin">${icon('lock')} Code PIN</button>`}
+    </div></div>`;
+}
+// Ajout dans « Mon compte » et dans Paramètres → Utilisateurs et connexion
+const baseUserMenu = userMenu;
+userMenu = function () {
+  baseUserMenu();
+  const h = quickUnlockHtml();
+  if (h) $('.modal-body', modal)?.insertAdjacentHTML('beforeend', h);
+};
+const baseSecurityCard = securityCard;
+securityCard = function () {
+  const html = baseSecurityCard();
+  const h = usersOn() ? quickUnlockHtml() : '';
+  return h ? html.replace(/<\/div>\s*$/, `${h}</div>`) : html;
+};
+Object.assign(ACTIONS, {
+  userMenu: () => userMenu(),
+  setupPin: () => setupPin(),
+  setupBio: () => setupBio(),
+  disableQuick: (d) => disableQuick(d.kind),
 });
 
 /* -------------------------------- Démarrage -------------------------------- */

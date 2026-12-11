@@ -60,6 +60,7 @@ Hébergez `server.js` sur une machine accessible (VPS, Render, Railway, Fly.io�
 - **Retours clients / fournisseurs** : depuis une vente ou un achat (bouton « Retour ») ou la page Retours ; le stock, le total du document, le solde du tiers et les bénéfices sont mis à jour, avec remboursement immédiat ou avoir.
 - **Sélection multiple des produits** : bouton « Sélectionner » (ou appui long sur un produit) pour supprimer plusieurs produits, changer leur catégorie, ou les **vendre** d'un coup à un client avec tout leur stock disponible (bouton « En stock » pour sélectionner tous les produits disponibles).
 - **Collecte des bénéfices** : Trésorerie → « Bénéfices » transfère la marge des ventes encaissées vers le portefeuille de votre choix, sans jamais compter deux fois le même paiement.
+- **Déverrouillage rapide sur téléphone** : empreinte / Face ID ou code PIN, propres à chaque téléphone (sur PC : nom d'utilisateur + mot de passe).
 - **Utilisateurs** : connexion par nom d'utilisateur + mot de passe, « Se souvenir de moi » (30 jours), rôles Administrateur / Utilisateur, comptes synchronisés entre appareils, mot de passe oublié via le compte Google de la synchronisation.
 - **Apparence** : thème automatique / clair / sombre et couleur d'accent.
 - **Sauvegardes** : téléchargement ou envoi d'un fichier, restauration, copies automatiques quotidiennes sur l'appareil **et** dans Google Drive (dossier « ReSale - Sauvegardes », 30 jours).

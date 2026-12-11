@@ -332,35 +332,54 @@ function expenseForm(id, preset = {}) {
 function manageExpenseCats() {
   const used = (id) => db.transactions.filter((t) => t.expCat === id || t.expSub === id).length;
   const usedTxt = (id) => { const n = used(id); return n ? `<span class="used">${n} dépense${n > 1 ? 's' : ''}</span>` : ''; };
+  const tops = expenseTopCats();
   openModal({
     title: 'Catégories de dépenses', readOnly: true, wide: true,
-    body: `<p class="hint">Modifiez un nom directement dans le champ. Les dépenses existantes suivent les changements.</p>
-      <div class="cat-tree">${expenseTopCats().map((c) => `<div class="cat-node">
-        <div class="row"><input value="${esc(c.name)}" data-rename="${c.id}" aria-label="Nom de la catégorie">${usedTxt(c.id)}${btnI('delExpCat', 'trash', 'Supprimer la catégorie', `data-id="${c.id}"`, 'danger')}</div>
-        <div class="subs">${expenseSubs(c.id).map((s) => `<div class="row"><input value="${esc(s.name)}" data-rename="${s.id}" aria-label="Nom de la sous-catégorie">${usedTxt(s.id)}${btnI('delExpCat', 'x', 'Supprimer la sous-catégorie', `data-id="${s.id}"`)}</div>`).join('')}
-          <div class="row"><input placeholder="+ Ajouter une sous-catégorie" data-add-sub="${c.id}" enterkeyhint="done"></div></div>
-      </div>`).join('')}
-      <div class="cat-node"><div class="row"><input placeholder="+ Nouvelle catégorie" data-add-cat enterkeyhint="done"></div></div></div>`,
-    onMount(form) {
-      const commitName = (el) => {
-        const name = el.value.trim();
-        if (el.dataset.rename) {
-          const c = byId(db.expenseCats, el.dataset.rename);
-          if (!c || !name || name === c.name) { if (c) el.value = c.name; return; }
-          c.name = name;
-          for (const t of db.transactions) if (t.expCat && (t.expCat === c.id || t.expSub === c.id)) t.category = expenseLabel(t.expCat, t.expSub);
-          save(); toast('Nom modifié');
-        } else if (name && (el.dataset.addSub || el.hasAttribute('data-add-cat'))) {
-          const parentId = el.dataset.addSub || '';
-          const siblings = db.expenseCats.filter((x) => x.parentId === parentId);
-          if (siblings.some((x) => norm(x.name).trim() === norm(name).trim())) return toast('Ce nom existe déjà', 'warn');
-          db.expenseCats.push({ id: uid(), name, parentId, order: Math.max(-1, ...siblings.map((x) => x.order ?? 0)) + 1 });
-          save(); manageExpenseCats();
-          setTimeout(() => $(parentId ? `[data-add-sub="${parentId}"]` : '[data-add-cat]', modal)?.focus(), 30);
+    body: `<p class="hint" style="margin-top:0">${tops.length} catégorie(s). Les dépenses existantes suivent les changements de nom.</p>
+      <div class="cat-tree">${tops.map((c) => `<div class="cat-node">
+        <div class="row top"><span class="grow"><b>${esc(c.name)}</b> ${usedTxt(c.id)}</span>
+          ${btnI('addExpCat', 'plus', 'Ajouter une sous-catégorie', `data-parent="${c.id}"`)}
+          ${btnI('editExpCat', 'edit', 'Modifier', `data-id="${c.id}"`)}
+          ${btnI('delExpCat', 'trash', 'Supprimer la catégorie', `data-id="${c.id}"`, 'danger')}</div>
+        ${expenseSubs(c.id).length ? `<div class="subs">${expenseSubs(c.id).map((x) => `<div class="row"><span class="grow">${esc(x.name)} ${usedTxt(x.id)}</span>
+          ${btnI('editExpCat', 'edit', 'Modifier', `data-id="${x.id}"`)}
+          ${btnI('delExpCat', 'trash', 'Supprimer la sous-catégorie', `data-id="${x.id}"`, 'danger')}</div>`).join('')}</div>` : ''}
+      </div>`).join('')}</div>`,
+    footExtra: `<button type="button" class="btn primary" data-action="addExpCat">${icon('plus')} Nouvelle catégorie</button>`,
+  });
+}
+// Ajout ou modification : nom + catégorie parente (vide = catégorie principale)
+function expCatForm(id, parentId = '') {
+  const c = id ? byId(db.expenseCats, id) : null;
+  const d = c || { name: '', parentId };
+  const hasSubs = c && !c.parentId && expenseSubs(c.id).length > 0;
+  const parents = [['', '— Catégorie principale —'], ...expenseTopCats().filter((x) => x.id !== id).map((x) => [x.id, x.name])];
+  openModal({
+    title: c ? (c.parentId ? 'Modifier la sous-catégorie' : 'Modifier la catégorie') : d.parentId ? 'Nouvelle sous-catégorie' : 'Nouvelle catégorie',
+    body: `<div class="form-grid">
+      ${field('Nom *', inp('name', d.name, 'required autocomplete="off"'), 'full')}
+      ${hasSubs ? '' : field('Placer dans', sel('parentId', parents, d.parentId || ''), 'full')}
+    </div>
+    ${hasSubs ? '<p class="hint">Cette catégorie a des sous-catégories : elle reste une catégorie principale.</p>' : '<p class="hint">Choisissez une catégorie pour en faire une sous-catégorie, ou « Catégorie principale ».</p>'}`,
+    onSubmit(f) {
+      const name = f.name.trim(), parent = hasSubs ? '' : f.parentId || '';
+      if (!name) { toast('Le nom est obligatoire', 'bad'); return false; }
+      const siblings = db.expenseCats.filter((x) => x.parentId === parent && x.id !== id);
+      if (siblings.some((x) => norm(x.name).trim() === norm(name))) { toast('Ce nom existe déjà à cet endroit', 'warn'); return false; }
+      if (c) {
+        const moved = (c.parentId || '') !== parent;
+        c.name = name;
+        if (moved) { c.parentId = parent; c.order = Math.max(-1, ...siblings.map((x) => x.order ?? 0)) + 1; }
+        for (const t of db.transactions) {
+          if (!t.expCat) continue;
+          if (moved && !parent && t.expSub === c.id) { t.expCat = c.id; t.expSub = ''; }               // sous-catégorie → catégorie
+          else if (moved && parent && t.expCat === c.id) { t.expCat = parent; t.expSub = c.id; }        // catégorie → sous-catégorie
+          else if (moved && parent && t.expSub === c.id) t.expCat = parent;                              // changement de catégorie parente
+          if (t.expCat === c.id || t.expSub === c.id) t.category = expenseLabel(t.expCat, t.expSub);
         }
-      };
-      form.addEventListener('change', (e) => { if (e.target.matches('input[data-rename], input[data-add-sub], input[data-add-cat]')) commitName(e.target); });
-      form.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('input')) { e.preventDefault(); e.target.blur(); } });
+      } else db.expenseCats.push({ id: uid(), name, parentId: parent, order: Math.max(-1, ...siblings.map((x) => x.order ?? 0)) + 1 });
+      save(); toast(c ? 'Catégorie modifiée' : 'Catégorie ajoutée');
+      manageExpenseCats(); return false;
     },
   });
 }
@@ -384,7 +403,7 @@ function delExpCat(id) {
   db.expenseCats = db.expenseCats.filter((x) => !gone.has(x.id));
   if (gone.has(ui.ec)) ui.ec = '';
   if (gone.has(ui.es)) ui.es = '';
-  save(); manageExpenseCats();
+  save(); toast('Supprimé'); if (current?.list) render(); manageExpenseCats();
 }
 
 /* -------------------------------- Sauvegardes -------------------------------- */
@@ -608,7 +627,12 @@ async function fillDriveBackupList() {
 }
 
 /* ------------------------------ Paramètres ------------------------------ */
-function settingsExtras(counts) { return appearanceCard() + securityCard() + backupCard(counts); }
+function expenseCatsCard() {
+  return `<div class="card"><h3>Catégories de dépenses</h3>
+    <p class="small muted">${expenseTopCats().length} catégories, ${db.expenseCats.filter((c) => c.parentId).length} sous-catégories.</p>
+    <div class="actions-row"><button class="btn" data-action="manageExpenseCats">${icon('receipt')} Gérer les catégories</button><button class="btn" data-action="addExpCat">${icon('plus')} Nouvelle catégorie</button></div></div>`;
+}
+function settingsExtras(counts) { return appearanceCard() + securityCard() + expenseCatsCard() + backupCard(counts); }
 
 /* -------------------------------- Actions -------------------------------- */
 const origLoadDemo = ACTIONS.loadDemo, origReset = ACTIONS.resetData;
@@ -619,6 +643,8 @@ Object.assign(ACTIONS, {
   newExpense: () => expenseForm(),
   deleteExpense: (d) => { if (!confirmDelete('cette dépense')) return; db.transactions = db.transactions.filter((t) => t.id !== d.id); closeModal(); commit(); toast('Dépense supprimée'); },
   manageExpenseCats,
+  addExpCat: (d) => expCatForm(null, d.parent || ''),
+  editExpCat: (d) => expCatForm(d.id),
   delExpCat: (d) => delExpCat(d.id),
   expFilterCat: (d) => { ui.ec = d.id; ui.es = ''; render(); },
   expFilterSub: (d) => { ui.es = ui.es === d.id ? '' : d.id; refreshList(); },

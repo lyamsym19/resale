@@ -566,3 +566,15 @@ body.locked .app { visibility: hidden; }
 .ret-name { display: flex; flex-direction: column; gap: 2px; align-self: center; }
 .ret-line .input-row input { min-width: 0; }
 @media (max-width: 700px) { .ret-line { grid-template-columns: 1fr 1fr; } .ret-name { grid-column: 1 / -1; } }
+
+/* Déverrouillage rapide (téléphone) */
+.avatar.big { width: 64px; height: 64px; font-size: 26px; margin: 10px auto 0; display: flex; }
+.quick-box #bioBtn { width: 100%; min-height: 52px; margin-top: 8px; font-size: 16px; }
+.quick-box #pinIn { width: 100%; text-align: center; font-size: 22px; letter-spacing: 10px; margin-top: 12px; }
+.quick-box #pinIn::placeholder { letter-spacing: 0; font-size: 15px; }
+.quick-unlock { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+.shake { animation: shake .3s; }
+@keyframes shake { 25% { transform: translateX(-8px); } 75% { transform: translateX(8px); } }
+/* Catégories de dépenses */
+.cat-tree .row.top .grow b { font-size: 15px; }
+.cat-tree .row .grow { flex: 1; min-width: 0; }
