@@ -140,7 +140,7 @@ function empRows(list, { actions = true } = {}) {
       ${td('Salaire', `${money(e.salary)} <span class="muted small">/ ${e.salaryType === 'day' ? 'jour' : 'mois'}</span>`, 'num')}
       ${td('Reste à payer', `<b class="${b.due > EPS ? 'neg' : ''}">${money(b.due)}</b>`, 'num')}
       ${td('Crédit', b.credit > EPS ? `<b class="neg">${money(b.credit)}</b>` : money(b.credit), 'num')}
-      ${td('', actions ? btnI('staffOp', 'pay', 'Payer', `data-type="payment" data-emp="${e.id}"`) + btnI('staffOp', 'out', 'Avance', `data-type="advance" data-emp="${e.id}"`) + btnI('editEmployee', 'edit', 'Modifier', `data-id="${e.id}"`) : '', 'td-actions')}</tr>`;
+      ${td('', actions ? btnI('staffOp', 'pay', 'Payer', `data-type="payment" data-emp="${e.id}"`) + btnI('staffOp', 'out', 'Avance', `data-type="advance" data-emp="${e.id}"`) + btnI('payslip', 'print', 'Bulletin de paie', `data-emp="${e.id}"`) + btnI('editEmployee', 'edit', 'Modifier', `data-id="${e.id}"`) : '', 'td-actions')}</tr>`;
   });
 }
 
@@ -164,7 +164,7 @@ function viewStaff() {
     <div class="card section"><div class="section-head"><h3>Employés actifs</h3><a class="small" href="#/staff-emps">Tous les employés →</a></div>
       ${emps.length ? table(['Employé', 'Salaire#', 'Reste à payer#', 'Crédit#', ''], empRows(emps)) : empty('users', 'Aucun employé pour le moment.', `<button class="btn primary" data-action="editEmployee">${icon('plus')} Ajouter un employé</button>`)}
     </div>`;
-  return { title: 'Personnel', html, actions: `<button class="btn primary" data-action="editEmployee">${icon('plus')}<span class="lbl">Employé</span></button>` };
+  return { title: 'Personnel', html, actions: `<button class="btn" data-action="payslip" title="Bulletins de paie">${icon('print')}<span class="lbl">Bulletins</span></button><button class="btn primary" data-action="editEmployee">${icon('plus')}<span class="lbl">Employé</span></button>` };
 }
 
 function viewStaffEmployees() {
@@ -181,7 +181,7 @@ function viewStaffEmployees() {
     const foot = `<tfoot><tr>${td('', `${rows.length} employé(s)`, 'td-main')}${td('', '')}${td('Reste à payer', money(sum(rows, (e) => empBalance(e.id).due)), 'num')}${td('Crédit', money(sum(rows, (e) => empBalance(e.id).credit)), 'num')}${td('', '')}</tr></tfoot>`;
     return table(['Employé', 'Salaire#', 'Reste à payer#', 'Crédit#', ''], empRows(rows), foot);
   };
-  return { title: 'Employés', html, list, actions: `<button class="btn primary" data-action="editEmployee">${icon('plus')}<span class="lbl">Employé</span></button>` };
+  return { title: 'Employés', html, list, actions: `<button class="btn" data-action="payslip" title="Bulletins de paie">${icon('print')}<span class="lbl">Bulletins</span></button><button class="btn primary" data-action="editEmployee">${icon('plus')}<span class="lbl">Employé</span></button>` };
 }
 
 function opRows(ops, { showEmp = true, running = false } = {}) {
@@ -228,13 +228,13 @@ function viewEmployee(id) {
           <dt>Statut</dt><dd>${e.active === false ? 'Inactif' : 'Actif'}</dd>
           ${e.note ? `<dt>Note</dt><dd>${esc(e.note)}</dd>` : ''}
         </dl>
-        <button class="btn" data-action="editEmployee" data-id="${id}">${icon('edit')} Modifier la fiche</button>
+        <div class="actions-row"><button class="btn" data-action="editEmployee" data-id="${id}">${icon('edit')} Modifier la fiche</button><button class="btn" data-action="payslip" data-emp="${id}">${icon('print')} Bulletin de paie</button></div>
       </div>
       <div class="card section"><h3>Historique</h3>
         ${ops.length ? table(['Date', 'Opération', 'Salaire#', 'Crédit#', 'Reste à payer#', 'Crédit en cours#', 'Trésorerie', ''], opRows(ops, { showEmp: false, running: true }).reverse()) : '<p class="muted small">Aucune opération pour le moment.</p>'}
       </div>
 `;
-  return { title: e.name, html, actions: `<button class="btn primary" data-action="staffOp" data-type="payment" data-emp="${id}">${icon('pay')}<span class="lbl">Payer</span></button>` };
+  return { title: e.name, html, actions: `<button class="btn" data-action="payslip" data-emp="${id}" title="Bulletin de paie">${icon('print')}<span class="lbl">Bulletin</span></button><button class="btn primary" data-action="staffOp" data-type="payment" data-emp="${id}">${icon('pay')}<span class="lbl">Payer</span></button>` };
 }
 
 function viewStaffOps() {
@@ -475,3 +475,96 @@ Object.assign(ACTIONS, {
   deleteStaffOp: (d) => deleteStaffOp(d.id),
   staffPayroll: () => payrollForm(),
 });
+
+/* ------------------------------ Bulletin de paie ------------------------------
+   Pour un employé et un mois : gains (salaire, primes), retenues (absences, crédit retenu),
+   net à payer, paiements du mois, reste à payer et crédit restant en fin de mois. */
+const monthEnd = (m) => { const [y, mo] = m.split('-').map(Number); const d = new Date(y, mo, 0); return `${m}-${String(d.getDate()).padStart(2, '0')}`; };
+function payslipData(empId, m) {
+  const ops = empOps(empId).sort(sortOps);
+  const inMonth = (o) => (STAFF_OPS[o.type]?.month ? o.month === m : (o.date || '').startsWith(m));
+  const mo = ops.filter(inMonth), of = (t) => mo.filter((o) => o.type === t);
+  const gains = [...of('salary'), ...of('bonus')], deds = of('deduction'), offsets = of('offset');
+  const brut = sum(gains, (o) => num(o.amount)), net = brut - sum(deds, (o) => num(o.amount));
+  // Soldes à la fin du mois (opérations datées jusqu'au dernier jour du mois)
+  const end = monthEnd(m);
+  let due = 0, credit = 0;
+  for (const o of ops) {
+    const T = STAFF_OPS[o.type]; if (!T) continue;
+    const when = T.month && o.month ? (o.month <= m ? end : '9999') : o.date;
+    if (when > end) continue;
+    due += (T.due || 0) * num(o.amount); credit += (T.credit || 0) * num(o.amount);
+  }
+  return { mo, gains, deds, offsets, payments: of('payment'), advances: of('advance'), repays: of('repay'), brut, net, toPay: net - sum(offsets, (o) => num(o.amount)), due: round2(due), credit: round2(credit) };
+}
+function payslipHtml(empId, m) {
+  const e = byId(db.employees, empId), S = db.settings, p = payslipData(empId, m);
+  const line = (o, sign = '') => `<tr><td>${esc(STAFF_OPS[o.type].label)}${o.note ? ` <small>(${esc(o.note)})</small>` : ''}</td><td>${fmtDate(o.date)}</td><td class="num">${sign}${money(o.amount)}</td></tr>`;
+  const wallet = (o) => (o.txId ? byId(db.wallets, byId(db.transactions, o.txId)?.walletId)?.name || '' : '');
+  return `<div class="p-page">
+    <div class="p-head">
+      <div><h1>${esc(S.company)}</h1>${[S.address, S.phone, S.email, S.taxId].filter(Boolean).map((x) => `<div>${esc(x)}</div>`).join('')}</div>
+      <div style="text-align:right"><h1>Bulletin de paie</h1><div>Période : <b>${fmtMonth(m)}</b></div><div>Édité le ${fmtDate(today())}</div></div>
+    </div>
+    <div class="p-box"><b>Employé :</b> ${esc(e.name)}${e.job ? ` — ${esc(e.job)}` : ''}
+      ${[e.phone && `Tél. : ${esc(e.phone)}`, e.hireDate && `Embauché le ${fmtDate(e.hireDate)}`, `Salaire ${e.salaryType === 'day' ? 'journalier' : 'mensuel'} : ${money(e.salary)}`].filter(Boolean).map((x) => `<div>${x}</div>`).join('')}</div>
+    <table><thead><tr><th>Élément</th><th>Date</th><th class="num">Montant</th></tr></thead><tbody>
+      ${p.gains.map((o) => line(o)).join('') || '<tr><td colspan="3"><i>Aucun salaire enregistré pour ce mois</i></td></tr>'}
+      ${p.deds.map((o) => line(o, '−')).join('')}
+      ${p.offsets.map((o) => line(o, '−')).join('')}
+    </tbody></table>
+    <div class="p-totals">
+      <div><span>Salaire brut (salaire + primes)</span><span>${money(p.brut)}</span></div>
+      ${p.deds.length ? `<div><span>Retenues / absences</span><span>−${money(sum(p.deds, (o) => num(o.amount)))}</span></div>` : ''}
+      ${p.offsets.length ? `<div><span>Remboursement d'avance retenu</span><span>−${money(sum(p.offsets, (o) => num(o.amount)))}</span></div>` : ''}
+      <div class="grand"><span>Net à payer du mois</span><span>${money(p.toPay)}</span></div>
+    </div>
+    ${p.payments.length ? `<h3 style="margin-top:22px">Paiements du mois</h3><table><thead><tr><th>Date</th><th>Mode / portefeuille</th><th class="num">Montant</th></tr></thead><tbody>
+      ${p.payments.map((o) => `<tr><td>${fmtDate(o.date)}</td><td>${esc(wallet(o) || '—')}${o.note ? ` <small>(${esc(o.note)})</small>` : ''}</td><td class="num">${money(o.amount)}</td></tr>`).join('')}</tbody></table>` : ''}
+    <div class="p-totals">
+      <div><span>Total payé ce mois</span><span>${money(sum(p.payments, (o) => num(o.amount)))}</span></div>
+      <div class="grand"><span>Reste à payer au ${fmtDate(monthEnd(m))}</span><span>${money(p.due)}</span></div>
+      ${p.advances.length || p.repays.length || p.credit ? `<div><span>Avances du mois</span><span>${money(sum(p.advances, (o) => num(o.amount)))}</span></div>
+      <div><span>Remboursements du mois</span><span>${money(sum([...p.repays, ...p.offsets], (o) => num(o.amount)))}</span></div>
+      <div><span>Crédit restant dû par l'employé</span><span>${money(p.credit)}</span></div>` : ''}
+    </div>
+    <div class="p-sign"><div>Signature de l'employeur</div><div>Signature de l'employé</div></div>
+  </div>`;
+}
+function printPayslips(ids, m) {
+  $('#print').innerHTML = ids.map((id) => payslipHtml(id, m)).join('');
+  closeModal();
+  setTimeout(() => window.print(), 60);
+}
+function payslipForm(empId) {
+  const emps = (empId ? [byId(db.employees, empId)] : db.employees.slice().sort(byName)).filter(Boolean);
+  if (!emps.length) return toast("Ajoutez d'abord un employé", 'warn');
+  // Mois proposé : le dernier mois avec un salaire enregistré, sinon le mois en cours
+  const months = [...new Set(db.staffOps.filter((o) => o.type === 'salary' && (!empId || o.employeeId === empId)).map((o) => o.month))].sort();
+  openModal({
+    title: empId ? `Bulletin de paie — ${emps[0].name}` : 'Bulletins de paie', submitLabel: 'Imprimer',
+    body: `<div class="form-grid">
+      ${field('Mois', inp('month', months.at(-1) || curMonth(), 'type="month" required'))}
+      ${empId ? '' : field('Employés', sel('who', [['all', 'Tous les employés ayant un salaire ce mois'], ...emps.map((e) => [e.id, e.name])], 'all'))}
+    </div>
+    <p class="hint" id="psHint"></p>`,
+    onMount(form) {
+      const upd = () => {
+        const m = form.elements.month.value; if (!m) return;
+        const list = empId ? emps : emps.filter((e) => payslipData(e.id, m).mo.length);
+        const one = empId || (form.elements.who?.value !== 'all' ? form.elements.who.value : null);
+        const p = one ? payslipData(one, m) : null;
+        $('#psHint', form).innerHTML = one ? `${fmtMonth(m)} : brut <b>${money(p.brut)}</b> · net à payer <b>${money(p.toPay)}</b> · payé <b>${money(sum(p.payments, (o) => num(o.amount)))}</b>` : `${list.length} bulletin(s) pour ${fmtMonth(m)} (une page par employé).`;
+      };
+      form.addEventListener('change', upd); upd();
+    },
+    onSubmit(f) {
+      if (!f.month) { toast('Choisissez le mois', 'bad'); return false; }
+      const ids = empId ? [empId] : f.who !== 'all' ? [f.who] : emps.filter((e) => payslipData(e.id, f.month).mo.length).map((e) => e.id);
+      if (!ids.length) { toast(`Aucune opération en ${fmtMonth(f.month)}`, 'warn'); return false; }
+      printPayslips(ids, f.month);
+      return false;
+    },
+  });
+}
+ACTIONS.payslip = (d) => payslipForm(d.emp || d.id || '');

@@ -395,6 +395,13 @@ dialog::backdrop { background: rgba(15, 23, 42, .5); }
   #print .p-totals div { display: flex; justify-content: space-between; padding: 3px 0; }
   #print .p-totals .grand { font-weight: 700; border-top: 2px solid #000; margin-top: 4px; padding-top: 6px; }
   #print .p-box { border: 1px solid #ccc; padding: 10px 12px; border-radius: 6px; min-width: 220px; }
+  #print .p-page { page-break-after: always; break-after: page; }
+  #print .p-page:last-child { page-break-after: auto; break-after: auto; }
+  #print .p-page h3 { font-size: 13pt; margin: 0; }
+  #print .p-page .p-totals { width: 420px; max-width: 100%; }
+  #print .p-page .p-totals span:last-child { white-space: nowrap; padding-left: 16px; }
+  #print .p-sign { display: flex; justify-content: space-between; gap: 40px; margin-top: 50px; }
+  #print .p-sign div { flex: 1; border-top: 1px solid #999; padding-top: 6px; text-align: center; font-size: 10pt; color: #444; min-height: 60px; }
 }
 
 /* Sync status badge */
