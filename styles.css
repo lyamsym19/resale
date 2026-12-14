@@ -584,3 +584,28 @@ body.locked .app { visibility: hidden; }
 .setup-warn { text-align: left; background: color-mix(in srgb, var(--warn, #b7791f) 12%, transparent); border-radius: 10px; padding: 10px 12px; margin: 10px 0; }
 .setup-warn .btn { margin-top: 8px; width: 100%; }
 .setup-box form input { margin-bottom: 8px; }
+
+/* Espaces (sections) */
+.spaces { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
+.card.space { display: flex; align-items: center; gap: 14px; padding: 18px; text-decoration: none; color: inherit; transition: transform .1s, box-shadow .1s; }
+.card.space:hover { transform: translateY(-2px); box-shadow: 0 6px 18px rgba(0,0,0,.08); }
+.space-ic { display: flex; align-items: center; justify-content: center; width: 54px; height: 54px; border-radius: 14px; background: var(--primary-soft); color: var(--primary-2); flex: none; }
+.space-ic .ic { width: 28px; height: 28px; }
+.space-txt { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
+.space-txt b { font-size: 18px; }
+.space-go .ic { transform: rotate(180deg); color: var(--muted); }
+.sec-pick { justify-content: center; margin: 4px 0 12px; width: 100%; }
+.sec-pick button { flex: 1; justify-content: center; }
+.access-box { margin-top: 12px; }
+.access-list { display: grid; gap: 6px; }
+.access-list .ic { width: 16px; height: 16px; vertical-align: -3px; }
+/* Personnel */
+.emp-actions { margin-bottom: 14px; }
+.pay-rows { display: grid; gap: 8px; }
+.pay-row { display: grid; grid-template-columns: 1fr 150px 150px; gap: 10px; align-items: end; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; }
+.pay-row.done { opacity: .65; grid-template-columns: 1fr auto; align-items: center; }
+.pay-row > .check { align-self: center; }
+.pay-row:not(:has(.p-days)):not(.done) { grid-template-columns: 1fr 150px; }
+.section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.f-cash { display: grid; gap: 8px; grid-column: 1 / -1; }
+@media (max-width: 700px) { .pay-row, .pay-row:not(:has(.p-days)):not(.done) { grid-template-columns: 1fr 1fr; } .pay-row > .check { grid-column: 1 / -1; } }

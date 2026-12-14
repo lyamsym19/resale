@@ -17,7 +17,7 @@ const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const ALLOW_SIGNUP = process.env.ALLOW_SIGNUP === '1';
 const SESSION_DAYS = 180;
 const MAX_BODY = 25 * 1024 * 1024;
-const COLLS = new Set(['products', 'suppliers', 'clients', 'wallets', 'purchases', 'sales', 'transactions', 'adjustments', 'expenseCats', 'users', 'meta']);
+const COLLS = new Set(['products', 'suppliers', 'clients', 'wallets', 'purchases', 'sales', 'transactions', 'adjustments', 'expenseCats', 'users', 'employees', 'staffOps', 'meta']);
 
 /* ------------------------------ Base de données ------------------------------ */
 fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -174,6 +174,7 @@ const STATIC = {
   '/extras.js': 'text/javascript; charset=utf-8',
   '/returns.js': 'text/javascript; charset=utf-8',
   '/bulk.js': 'text/javascript; charset=utf-8',
+  '/sections.js': 'text/javascript; charset=utf-8',
   '/accounts.js': 'text/javascript; charset=utf-8',
   '/config.js': 'text/javascript; charset=utf-8',
   '/sw.js': 'text/javascript; charset=utf-8',

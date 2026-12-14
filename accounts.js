@@ -7,6 +7,7 @@
    Chargé après extras.js ; démarre l'application à la fin.
    ===================================================================== */
 const SESSION_KEY = 'resale-session';
+const loginSection = () => (SECTIONS[prefs.lastSection] ? prefs.lastSection : 'resale');
 const REMEMBER_DAYS = 30;
 const ROLES = { admin: 'Administrateur', user: 'Utilisateur' };
 let currentUser = null, sessionRemembered = false;
@@ -66,7 +67,8 @@ function showLogin(msg = '') {
   box.innerHTML = `<div class="lock-box">
     <img src="icon.svg" alt="">
     <h2>${esc(db.settings.company || 'ReSale')}</h2>
-    <p class="muted small">${esc(msg || 'Connectez-vous pour continuer')}</p>
+    <p class="muted small">${esc(msg || 'Choisissez un espace et connectez-vous')}</p>
+    ${sectionPickerHtml(loginSection())}
     <form id="loginForm" autocomplete="on">
       <input name="username" id="loginUser" placeholder="Nom d'utilisateur" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" value="${esc(last)}" required aria-label="Nom d'utilisateur">
       <input name="password" id="loginPass" type="password" placeholder="Mot de passe" autocomplete="current-password" required aria-label="Mot de passe">
@@ -81,6 +83,7 @@ function showLogin(msg = '') {
     </div>
   </div>`;
   box.hidden = false;
+  bindSectionPicker(box, (sec) => { prefs.lastSection = sec; savePrefs(); $('#loginErr').textContent = ''; (last ? $('#loginPass') : $('#loginUser'))?.focus(); });
   setTimeout(() => (last ? $('#loginPass') : $('#loginUser'))?.focus(), 50);
   $('#loginForm').onsubmit = async (e) => {
     e.preventDefault();
@@ -97,8 +100,11 @@ function showLogin(msg = '') {
         f.password.focus(); return;
       }
       failCount = 0;
+      const sec = loginSection();
+      if (!userCanUser(u, sec)) { err.textContent = `Ce compte n'a pas accès à l'espace ${SECTIONS[sec].name}`; f.password.value = ''; return; }
       prefs.lastUser = u.username; prefs.rememberMe = f.remember.checked; savePrefs();
       writeSession(u, f.remember.checked);
+      enterSection(sec);
       unlock();
       toast(`Bonjour ${u.name || u.username} !`);
     } finally { btn.disabled = false; }
@@ -181,7 +187,10 @@ function userForm(id, { first = false } = {}) {
       ${field(u ? 'Nouveau mot de passe' : 'Mot de passe *', `<input name="password" type="password" ${u ? 'placeholder="Laisser vide pour ne pas changer"' : 'required'} autocomplete="new-password">`)}
       ${field('Confirmer', '<input name="confirm" type="password" autocomplete="new-password">')}
       </div>
-      ${first ? '' : '<p class="hint"><b>Administrateur</b> : accès complet (utilisateurs, synchronisation, sauvegardes, effacement). <b>Utilisateur</b> : tout le reste (ventes, achats, stock, trésorerie, dépenses…).</p>'}`,
+      ${first ? '' : `<fieldset class="access-box"><legend>Droits d'accès aux espaces</legend>
+        <div class="access-list">${SECTION_KEYS.map((k) => `<label class="check"><input type="checkbox" name="acc_${k}" ${userCanUser({ ...d, role: 'user' }, k) ? 'checked' : ''}> ${icon(SECTIONS[k].icon)} <b>${SECTIONS[k].name}</b> <span class="muted small">— ${SECTIONS[k].sub}</span></label>`).join('')}</div>
+        <p class="hint" style="margin:6px 0 0">Les administrateurs ont accès à tous les espaces.</p></fieldset>`}
+      ${first ? '' : "<p class=\"hint\"><b>Administrateur</b> : accès complet (tous les espaces, utilisateurs, synchronisation, sauvegardes). <b>Utilisateur</b> : seulement les espaces cochés ci-dessous.</p>"}`,
     onSubmit(f) {
       (async () => {
         const username = normUser(f.username);
@@ -189,14 +198,16 @@ function userForm(id, { first = false } = {}) {
         if (!/^[a-z0-9._@-]{2,40}$/.test(username)) return toast("Nom d'utilisateur : lettres, chiffres, . _ - @ (sans espace)", 'bad');
         if (db.users.some((x) => x.id !== u?.id && normUser(x.username) === username)) return toast("Ce nom d'utilisateur existe déjà", 'bad');
         const role = first ? 'admin' : f.role, active = first || !u ? true : f.active === 'on';
+        const access = Object.fromEntries(SECTION_KEYS.map((k) => [k, first || f[`acc_${k}`] === 'on']));
+        if (role !== 'admin' && !Object.values(access).some(Boolean)) return toast("Cochez au moins un espace (ou choisissez le rôle Administrateur)", 'bad');
         if (u && lastActiveAdmin(u) && (role !== 'admin' || !active)) return toast('Il doit rester au moins un administrateur actif', 'bad');
         let pw = null;
         if (!u || f.password) { const p = pwProblem(f.password, f.confirm); if (p) return toast(p, 'bad'); pw = await makePassword(f.password); }
         if (u) {
-          Object.assign(u, { name: f.name, username, role, active }, pw || {});
+          Object.assign(u, { name: f.name, username, role, active, access }, pw || {});
           if (u.id === currentUser?.id && pw) writeSession(u, sessionRemembered);
         } else {
-          const nu = { id: uid(), createdAt: Date.now(), name: f.name, username, role, active: true, ...pw };
+          const nu = { id: uid(), createdAt: Date.now(), name: f.name, username, role, active: true, access, ...pw };
           db.users.push(nu);
           if (first) { delete prefs.lock; prefs.lastUser = username; savePrefs(); writeSession(nu, false); }
         }
@@ -216,7 +227,8 @@ function manageUsers() {
     body: `<div class="list">${list.map((u) => `<div class="list-item">
         <span class="avatar">${esc((u.name || u.username).slice(0, 1).toUpperCase())}</span>
         <span class="grow"><b>${esc(u.name)}</b> <span class="muted small">@${esc(u.username)}</span>${u.id === currentUser?.id ? ' <span class="badge info">vous</span>' : ''}<br>
-          <span class="badge ${u.role === 'admin' ? 'ok' : ''}">${ROLES[u.role] || u.role}</span>${u.active === false ? ' <span class="badge bad">désactivé</span>' : ''}</span>
+          <span class="badge ${u.role === 'admin' ? 'ok' : ''}">${ROLES[u.role] || u.role}</span>${u.active === false ? ' <span class="badge bad">désactivé</span>' : ''}
+          <span class="muted small">· ${u.role === 'admin' ? 'tous les espaces' : SECTION_KEYS.filter((k) => userCanUser(u, k)).map((k) => SECTIONS[k].name).join(', ') || 'aucun espace'}</span></span>
         ${btnI('editUser', 'edit', 'Modifier', `data-id="${u.id}"`)}${u.id !== currentUser?.id ? btnI('deleteUser', 'trash', 'Supprimer', `data-id="${u.id}"`, 'danger') : ''}</div>`).join('')}</div>
       <p class="hint">Les comptes sont les mêmes sur tous les appareils synchronisés. Désactiver ou changer le mot de passe d'un compte le déconnecte partout.</p>`,
     footExtra: `<button type="button" class="btn primary" data-action="newUser">${icon('plus')} Ajouter un utilisateur</button>`,
@@ -389,7 +401,8 @@ showLogin = function (msg = '', { password = false } = {}) {
     <h2>${esc(db.settings.company || 'ReSale')}</h2>
     <div class="avatar big">${esc((u.name || u.username).trim().slice(0, 1).toUpperCase())}</div>
     <p style="margin:6px 0 0"><b>${esc(u.name || u.username)}</b> <span class="muted small">@${esc(u.username)}</span></p>
-    <p class="muted small">${esc(msg || 'Déverrouillez pour continuer')}</p>
+    <p class="muted small">${esc(msg || 'Choisissez un espace et déverrouillez')}</p>
+    ${sectionPickerHtml(loginSection())}
     ${q.bio ? `<button type="button" class="btn primary" id="bioBtn">${icon('finger')} Empreinte / Face ID</button>` : ''}
     ${q.pin ? `<form id="pinForm"><input id="pinIn" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="${q.pin.len}" autocomplete="off" placeholder="Code PIN (${q.pin.len} chiffres)" aria-label="Code PIN"></form>` : ''}
     <div class="err" id="loginErr"></div>
@@ -397,9 +410,13 @@ showLogin = function (msg = '', { password = false } = {}) {
   </div>`;
   box.hidden = false;
   const err = $('#loginErr');
+  bindSectionPicker(box, (sec) => { prefs.lastSection = sec; savePrefs(); err.textContent = ''; });
   const done = () => {
+    const sec = loginSection();
+    if (!userCanUser(u, sec)) { err.textContent = `Ce compte n'a pas accès à l'espace ${SECTIONS[sec].name}`; return; }
     q.fails = 0; savePrefs();
     writeSession(u, !!prefs.rememberMe);
+    enterSection(sec);
     unlock();
     toast(`Bonjour ${u.name || u.username} !`);
   };
@@ -590,6 +607,7 @@ function showSetup() {
     db.users.push(nu);
     delete prefs.lock; prefs.lastUser = username; prefs.rememberMe = f.remember.checked; savePrefs();
     writeSession(nu, f.remember.checked);
+    history.replaceState(null, '', '#/home');
     save(); setupScreen = ''; unlock();
     toast('Compte créé : il sera demandé à chaque ouverture, sur tous vos appareils');
   };
