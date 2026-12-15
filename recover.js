@@ -631,6 +631,7 @@ function makeRecoverSpace(K) {
   function applyJob() { return true; }
   function bindJobSelect() {}
   function jobsCard() { return ''; }
+  function renoCard() { return ''; }
   function artRest() { return 0; }
   function jobLabel() { return ''; }
   function partyFor() { return null; }
@@ -766,6 +767,7 @@ function makeRecoverSpace(K) {
           </div>
           <div class="card section"><h3>Aides par catégorie</h3>${catTree(ex.filter(fCounted))}</div>
         </div>
+        ${renoCard(pt)}
         ${partyArtisansCard(ex)}
         ${K.jobColl && (db[K.jobColl].some((j) => j.partyId === id) || ptHas(pt, 'renovation')) ? jobsCard((j) => j.partyId === id, { partyId: id }) : ''}
         <div class="card section"><h3>Historique des aides</h3>
@@ -994,7 +996,7 @@ function makeRecoverSpace(K) {
       const jProgress = (j) => { const q = num(j.quote); if (q <= 0) return ''; const pct = Math.min(100, Math.round((jPaid(j) / q) * 100)); return `<span class="job-prog" title="${pct} % payé"><i style="width:${pct}%"></i></span>`; };
       const jobItem = (j) => {
         const a = aById(j.artisanId), pt = pById(j.partyId), [l, c] = jStatus(j), rest = jRest(j);
-        return `<a class="list-item job-item" href="#/${K.key}-job/${j.id}"><span><b>${esc(jTitle(j))}</b> <span class="badge ${c}">${l}</span><br><span class="muted small">${esc([a?.name, pt?.name].filter(Boolean).join(' chez '))} · devis ${money(j.quote || 0)} · payé ${money(jPaid(j))}</span>${jProgress(j)}</span>
+        return `<a class="list-item job-item" href="#/${K.key}-job/${j.id}"><span><b>${esc(jTitle(j))}</b> <span class="badge ${c}">${l}</span><br><span class="muted small">${esc([a?.name, pt?.name].filter(Boolean).join(' chez '))} · avancement ${jProg(j)} % · devis ${money(j.quote || 0)} · payé ${money(jPaid(j))}</span>${jProgress(j)}</span>
           <span style="text-align:right"><span class="muted small">reste</span><br><b class="${rest > EPS ? 'neg' : rest < -EPS ? 'warn' : 'pos'}">${money(rest)}</b></span></a>`;
       };
       const sortJobs = (list) => [...list].sort((x, y) => (x.status === 'done') - (y.status === 'done') || (y.start || '').localeCompare(x.start || ''));
@@ -1059,6 +1061,11 @@ function makeRecoverSpace(K) {
             <div class="card kpi"><div class="label">${rest < -EPS ? 'Dépassement' : 'Reste à payer'}</div><div class="value ${rest > EPS ? 'neg' : ''}">${money(Math.abs(rest))}</div><div class="sub">${jProgress(j) || '—'}</div></div>
             <div class="card kpi"><div class="label">Statut</div><div class="value" style="font-size:18px"><span class="badge ${c}">${l}</span></div><div class="sub">${j.start ? `début ${fmtDate(j.start)}` : ''}${j.end ? ` · fin ${fmtDate(j.end)}` : ''}</div></div>
           </div>
+          <div class="card section"><div class="section-head"><h3>Avancement des travaux — ${jProg(j)} %</h3>
+            <div class="seg sm">${[0, 25, 50, 75, 100].map((p) => `<button type="button" data-action="${K.key}JobProgress" data-id="${id}" data-p="${p}" class="${jProg(j) === p ? 'on' : ''}">${p} %</button>`).join('')}</div></div>
+            <span class="reno-bar ${j.status === 'done' ? 'ok' : ''}"><i style="width:${jProg(j)}%"></i></span>
+            <p class="muted small" style="margin:6px 0 0">L'avancement est indépendant des paiements : il dit où en sont les travaux. À 100 %, le chantier passe « terminé ».</p>
+          </div>
           <div class="actions-row" style="margin-bottom:14px">
             <button class="btn primary" data-action="${K.key}JobPay" data-id="${id}">${icon('pay')} Payer l'artisan</button>
             <button class="btn" data-action="${K.key}JobDone" data-id="${id}">${icon(j.status === 'done' ? 'undo' : 'check')} ${j.status === 'done' ? 'Rouvrir le chantier' : 'Marquer terminé'}</button>
@@ -1082,7 +1089,7 @@ function makeRecoverSpace(K) {
         if (ensureFarmCats()) save();
         const j = id ? jById(id) : null;
         const pa = j ? null : aById(preset.artisanId), pp = j ? null : pById(preset.partyId);
-        const d = j || { artisanId: pa?.id || '', partyId: pp?.id || '', title: '', catId: catForTrade(pa?.trade), quote: '', start: today(), end: '', status: 'open', note: '' };
+        const d = j || { artisanId: pa?.id || '', partyId: pp?.id || '', title: '', catId: catForTrade(pa?.trade), quote: '', start: today(), end: '', status: 'open', progress: 0, note: '' };
         const artOpts = arts().filter((x) => x.active !== false || x.id === d.artisanId).sort(byName).map((x) => [x.id, `${x.name}${x.trade ? ` — ${x.trade}` : ''}`]);
         if (!artOpts.length) { toast("Ajoutez d'abord un artisan", 'warn'); return artisanForm(); }
         const pNames = parties().filter((x) => x.active !== false).map((x) => x.name).sort((x, y) => x.localeCompare(y, 'fr'));
@@ -1096,6 +1103,7 @@ function makeRecoverSpace(K) {
             ${catPickerHtml(d.catId)}
             ${field('Devis (prix convenu)', numInp('quote', d.quote, 'min="0"'))}
             ${field('Statut', sel('status', [['open', 'En cours'], ['done', 'Terminé']], d.status))}
+            ${field('Avancement des travaux', sel('progress', [0, 10, 20, 25, 30, 40, 50, 60, 70, 75, 80, 90, 100].map((p) => [String(p), `${p} %`]), String(d.status === 'done' ? 100 : num(d.progress))))}
             ${field('Début', inp('start', d.start, 'type="date"'))}
             ${field('Fin', inp('end', d.end, 'type="date"'))}
             ${field('Détail des travaux / note', inp('note', d.note, 'placeholder="ex. matériaux fournis par l\'artisan, 2 fenêtres…"'), 'full')}
@@ -1113,7 +1121,8 @@ function makeRecoverSpace(K) {
             if (!checkPartyType(pname, f.catId)) return false;
             const before = parties().length, pt = partyFor(pname, f.catId);
             if (parties().length > before) setTimeout(() => toast(`Nouveau bénéficiaire ajouté : ${pt.name}`), 1200);
-            const rec = { title, artisanId: f.artisanId, partyId: pt.id, catId: f.catId, quote: num(f.quote) || '', start: f.start, end: f.status === 'done' ? f.end || today() : f.end, status: f.status, note: f.note.trim() };
+            const rec = { title, artisanId: f.artisanId, partyId: pt.id, catId: f.catId, quote: num(f.quote) || '', start: f.start, end: f.status === 'done' ? f.end || today() : f.end, status: num(f.progress) >= 100 ? 'done' : f.status, progress: f.status === 'done' ? 100 : num(f.progress), note: f.note.trim() };
+            if (rec.status === 'done') rec.end = rec.end || today();
             let x = j;
             if (x) {
               Object.assign(x, rec);
@@ -1126,15 +1135,112 @@ function makeRecoverSpace(K) {
         });
       }
 
-      Object.assign(ROUTES, { [`${K.key}-artisans`]: viewArtisans, [`${K.key}-artisan`]: (id) => viewArtisan(id), [`${K.key}-job`]: (id) => viewJob(id) });
+      /* ------------------------------ Rénovation par maison ------------------------------ */
+      // Chaque maison (bénéficiaire « rénovation ») a un budget et un avancement des travaux.
+      // Avancement = moyenne de l'avancement de ses chantiers, pondérée par le devis (100 % si la rénovation est déclarée terminée).
+      const jProg = (j) => (j.status === 'done' ? 100 : Math.max(0, Math.min(100, num(j.progress))));
+      const pJobs = (pid) => jobs().filter((j) => j.partyId === pid);
+      function renoStats(pt) {
+        const js = pJobs(pt.id);
+        const spent = round2(sum(db[K.exps].filter((e) => e.partyId === pt.id && isRenoCat(e.catId)), (e) => num(e.amount)));
+        const toPay = round2(sum(js, (j) => Math.max(0, jRest(j))));
+        const projected = round2(spent + toPay);
+        const budget = num(pt.renoBudget);
+        const useQuote = js.some((j) => num(j.quote) > 0);
+        const w = (j) => (useQuote ? num(j.quote) : 1);
+        const tw = sum(js, w);
+        let progress = pt.renoDone ? 100 : tw > 0 ? Math.round(sum(js, (j) => w(j) * jProg(j)) / tw) : 0;
+        if (!pt.renoDone && progress >= 100 && js.some((j) => j.status !== 'done')) progress = 99;
+        const done = !!pt.renoDone;
+        let state = done ? ['Terminée', 'ok'] : js.length ? ['En cours', 'info'] : ['À démarrer', ''];
+        const over = budget > 0 && projected > budget + EPS;
+        return { js, spent, toPay, projected, budget, left: round2(budget - projected), progress, done, state, over, openJobs: js.filter((j) => j.status !== 'done').length };
+      }
+      const bar = (pct, cls = '') => `<span class="reno-bar ${cls}"><i style="width:${Math.max(0, Math.min(100, pct))}%"></i></span>`;
+      const isRenoParty = (pt) => ptHas(pt, 'renovation') || pJobs(pt.id).length || num(pt.renoBudget) > 0;
+
+      renoCard = (pt) => {
+        if (!isRenoParty(pt)) return '';
+        const s = renoStats(pt), bp = s.budget > 0 ? Math.round((s.projected / s.budget) * 100) : 0;
+        return `<div class="card section reno-card"><div class="section-head"><h3>${icon('house')} Rénovation de la maison <span class="badge ${s.state[1]}">${s.state[0]}</span></h3>
+            <button class="btn sm" data-action="${K.key}Reno" data-id="${pt.id}">${icon('edit')} Budget & suivi</button></div>
+          <div class="reno-line"><span>Avancement des travaux</span><b>${s.progress} %</b></div>${bar(s.progress, s.done ? 'ok' : '')}
+          <p class="muted small" style="margin:4px 0 12px">${s.js.length ? `${s.js.length - s.openJobs}/${s.js.length} chantier(s) terminé(s)` : 'Aucun chantier : créez les chantiers (maçonnerie, plomberie, menuiserie…) pour suivre l\'avancement.'}${pt.renoTarget && !s.done ? ` · fin prévue le ${fmtDate(pt.renoTarget)}${pt.renoTarget < today() ? ' <span class="badge bad">en retard</span>' : ''}` : ''}${s.done ? ` · terminée le ${fmtDate(pt.renoDone)}` : ''}</p>
+          ${s.budget > 0 ? `<div class="reno-line"><span>Budget utilisé (payé + reste à payer)</span><b class="${s.over ? 'neg' : ''}">${bp} %</b></div>${bar(bp, s.over ? 'bad' : bp > 85 ? 'warn' : '')}` : ''}
+          <div class="reno-nums">
+            <div><span>Budget</span><b>${s.budget > 0 ? money(s.budget) : '—'}</b></div>
+            <div><span>Déjà payé</span><b class="pos">${money(s.spent)}</b></div>
+            <div><span>Reste aux artisans</span><b>${money(s.toPay)}</b></div>
+            <div><span>${s.left < -EPS ? 'Dépassement' : 'Budget restant'}</span><b class="${s.left < -EPS ? 'neg' : ''}">${s.budget > 0 ? money(Math.abs(s.left)) : '—'}</b></div>
+          </div>
+          ${s.over ? `<p class="banner warn" style="margin-top:10px">${icon('alert')}<span>Le coût prévu (${money(s.projected)}) dépasse le budget de ${money(-s.left)}.</span></p>` : ''}
+          ${!s.budget ? `<p class="hint" style="margin-top:8px">Fixez un budget pour suivre la part utilisée.</p>` : ''}
+        </div>`;
+      };
+
+      function viewRenos() {
+        ui[`${K.key}_rs`] ??= 'open';
+        const html = `<div class="toolbar"><select data-filter="${K.key}_rs">${opts([['open', 'En cours / à démarrer'], ['done', 'Terminées'], ['', 'Toutes']], ui[`${K.key}_rs`])}</select></div><div id="list"></div>`;
+        const list = () => {
+          const all = parties().filter((p) => p.active !== false && isRenoParty(p)).map((p) => ({ p, s: renoStats(p) }));
+          if (!all.length) return empty('house', 'Aucune maison en rénovation. Cochez « Rénovation de maison » dans la fiche d\'un bénéficiaire.', `<a class="btn" href="#/${K.key}-parties">${K.L.parties}</a>`);
+          const rows = all.filter((x) => !ui[`${K.key}_rs`] || (ui[`${K.key}_rs`] === 'done') === x.s.done).sort((a, b) => a.s.done - b.s.done || b.s.progress - a.s.progress || a.p.name.localeCompare(b.p.name, 'fr'));
+          const chips = `<div class="chips"><div class="chip">Maisons<b>${rows.length}</b></div><div class="chip">Budget total<b>${money(sum(rows, (x) => x.s.budget))}</b></div><div class="chip">Déjà payé<b class="pos">${money(sum(rows, (x) => x.s.spent))}</b></div><div class="chip">Reste aux artisans<b class="neg">${money(sum(rows, (x) => x.s.toPay))}</b></div>${rows.some((x) => x.s.over) ? `<div class="chip">Budget dépassé<b class="neg">${rows.filter((x) => x.s.over).length}</b></div>` : ''}</div>`;
+          if (!rows.length) return chips + empty('eye', 'Aucune maison pour ce filtre.');
+          return chips + `<div class="reno-grid">${rows.map(({ p, s }) => {
+            const bp = s.budget > 0 ? Math.round((s.projected / s.budget) * 100) : 0;
+            return `<a class="card reno-tile" href="#/${K.key}-party/${p.id}">
+              <div class="section-head"><b>${esc(p.name)}</b><span class="badge ${s.state[1]}">${s.state[0]}</span></div>
+              ${p.address ? `<div class="muted small">${esc(p.address)}</div>` : ''}
+              <div class="reno-line"><span>Avancement</span><b>${s.progress} %</b></div>${bar(s.progress, s.done ? 'ok' : '')}
+              <div class="reno-line"><span>Budget ${s.budget > 0 ? money(s.budget) : 'non fixé'}</span><b class="${s.over ? 'neg' : ''}">${s.budget > 0 ? `${bp} %` : ''}</b></div>${s.budget > 0 ? bar(bp, s.over ? 'bad' : bp > 85 ? 'warn' : '') : ''}
+              <div class="muted small" style="margin-top:6px">Payé ${money(s.spent)} · reste aux artisans ${money(s.toPay)} · ${s.js.length - s.openJobs}/${s.js.length} chantier(s)${p.renoTarget && !s.done ? ` · fin prévue ${fmtDate(p.renoTarget)}` : ''}</div>
+            </a>`;
+          }).join('')}</div>`;
+        };
+        return { title: 'Rénovations', html, list };
+      }
+
+      function renoForm(id) {
+        const pt = pById(id); if (!pt) return;
+        const s = renoStats(pt);
+        openModal({
+          title: `Rénovation — ${pt.name}`,
+          body: `<div class="form-grid">
+            ${field('Budget de la rénovation', numInp('renoBudget', pt.renoBudget || '', 'min="0"'))}
+            ${field('Fin prévue', inp('renoTarget', pt.renoTarget || '', 'type="date"'))}
+            ${field('Travaux prévus / note', inp('renoNote', pt.renoNote || '', 'placeholder="ex. toiture, 2 chambres, cuisine…"'), 'full')}
+            <label class="check full"><input type="checkbox" name="renoDone" ${pt.renoDone ? 'checked' : ''}> Rénovation terminée (maison livrée)</label>
+          </div>
+          <p class="hint">Avancement calculé : <b>${s.progress} %</b> d'après les chantiers (pondéré par leurs devis). Réglez l'avancement de chaque chantier sur sa page.</p>`,
+          onSubmit(f) {
+            if (f.renoDone === 'on' && !pt.renoDone && s.openJobs && !confirm(`${s.openJobs} chantier(s) sont encore en cours. Déclarer la rénovation terminée quand même ?`)) return false;
+            pt.renoBudget = num(f.renoBudget) || ''; pt.renoTarget = f.renoTarget || ''; pt.renoNote = f.renoNote.trim();
+            pt.renoDone = f.renoDone === 'on' ? pt.renoDone || today() : '';
+            if (!ptHas(pt, 'renovation')) setTypes(pt, [...ptTypes(pt), 'renovation']);
+            commit(); toast('Rénovation enregistrée');
+          },
+        });
+      }
+
+      Object.assign(ROUTES, { [`${K.key}-artisans`]: viewArtisans, [`${K.key}-artisan`]: (id) => viewArtisan(id), [`${K.key}-job`]: (id) => viewJob(id), [`${K.key}-renos`]: viewRenos });
       Object.assign(ACTIONS, {
         [`${K.key}Artisan`]: (d) => artisanForm(d.id),
         [`${K.key}Job`]: (d) => jobForm(d.id, { artisanId: d.artisan, partyId: d.party }),
         [`${K.key}JobPay`]: (d) => { const j = jById(d.id); if (!j) return; const pt = pById(j.partyId); farmExpForm(null, { jobId: j.id, artisanId: j.artisanId, party: pt?.name || '', catId: j.catId, amount: jRest(j) > EPS ? jRest(j) : '' }); },
+        [`${K.key}Reno`]: (d) => renoForm(d.id),
+        [`${K.key}JobProgress`]: (d) => {
+          const j = jById(d.id); if (!j) return;
+          j.progress = +d.p;
+          if (j.progress >= 100 && j.status !== 'done') { j.status = 'done'; j.end = j.end || today(); }
+          else if (j.progress < 100 && j.status === 'done') { j.status = 'open'; j.end = ''; }
+          commit(); toast(`Avancement : ${j.progress} %${j.status === 'done' ? ' — chantier terminé' : ''}`);
+        },
         [`${K.key}JobDone`]: (d) => {
           const j = jById(d.id); if (!j) return;
           if (j.status !== 'done' && jRest(j) > EPS && !confirm(`Il reste ${moneyTxt(jRest(j))} à payer à l'artisan. Marquer le chantier terminé quand même ?`)) return;
           j.status = j.status === 'done' ? 'open' : 'done'; j.end = j.status === 'done' ? j.end || today() : '';
+          if (j.status === 'done') j.progress = 100; else if (num(j.progress) >= 100) j.progress = 90;
           commit(); toast(j.status === 'done' ? 'Chantier terminé' : 'Chantier rouvert');
         },
         [`${K.key}JobDel`]: (d) => {

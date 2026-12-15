@@ -12,6 +12,8 @@ ICONS.share = 'M18 8a3 3 0 100-6 3 3 0 000 6zM6 15a3 3 0 100-6 3 3 0 000 6zM18 2
 ICONS.heart = 'M12 21s-7-4.4-9.5-9A5.5 5.5 0 0112 6.5 5.5 5.5 0 0121.5 12C19 16.6 12 21 12 21z';
 ICONS.calendar = 'M3 5h18v16H3zM16 3v4M8 3v4M3 10h18';
 ICONS.tool = 'M14.7 6.3a4 4 0 00-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 005.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z';
+ICONS.house = 'M3 11l9-8 9 8M5 10v10h14V10M10 20v-5h4v5';
+ICONS.alert = 'M12 3l10 18H2zM12 10v5M12 18v.5';
 
 /* ------------------------------- Espaces ------------------------------- */
 const SECTIONS = {
@@ -31,7 +33,7 @@ const SECTIONS = {
   },
   zakat: {
     name: 'Zakat', sub: 'Aides aux nécessiteux, rénovations, enseignants du Coran — remboursées par TAIBA JAMIA', icon: 'heart', home: 'zakat',
-    nav: [['zakat', 'Tableau de bord', 'home'], ['zakat-exp', 'Dépenses', 'receipt'], ['zakat-parties', 'Bénéficiaires', 'users'], ['zakat-artisans', 'Artisans', 'tool'], ['zakat-reports', 'Relevés & remboursements', 'file'], ['zakat-cats', 'Catégories', 'layers'], ['settings', 'Paramètres', 'settings']],
+    nav: [['zakat', 'Tableau de bord', 'home'], ['zakat-exp', 'Dépenses', 'receipt'], ['zakat-parties', 'Bénéficiaires', 'users'], ['zakat-renos', 'Rénovations', 'house'], ['zakat-artisans', 'Artisans', 'tool'], ['zakat-reports', 'Relevés & remboursements', 'file'], ['zakat-cats', 'Catégories', 'layers'], ['settings', 'Paramètres', 'settings']],
     bottom: [['zakat', 'Accueil', 'home'], ['zakat-exp', 'Dépenses', 'receipt'], ['zakat-parties', 'Bénéficiaires', 'users'], ['zakat-reports', 'Relevés', 'file']],
   },
 };
