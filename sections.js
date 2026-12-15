@@ -30,8 +30,8 @@ const SECTIONS = {
   },
   zakat: {
     name: 'Zakat', sub: 'Aides aux nécessiteux, rénovations, enseignants du Coran — remboursées par TAIBA JAMIA', icon: 'heart', home: 'zakat',
-    nav: [['zakat', 'Tableau de bord', 'home'], ['zakat-exp', 'Dépenses', 'receipt'], ['zakat-reports', 'Relevés & remboursements', 'file'], ['zakat-cats', 'Catégories', 'layers'], ['settings', 'Paramètres', 'settings']],
-    bottom: [['zakat', 'Accueil', 'home'], ['zakat-exp', 'Dépenses', 'receipt'], ['zakat-reports', 'Relevés', 'file'], ['zakat-cats', 'Catégories', 'layers']],
+    nav: [['zakat', 'Tableau de bord', 'home'], ['zakat-exp', 'Dépenses', 'receipt'], ['zakat-parties', 'Bénéficiaires', 'users'], ['zakat-reports', 'Relevés & remboursements', 'file'], ['zakat-cats', 'Catégories', 'layers'], ['settings', 'Paramètres', 'settings']],
+    bottom: [['zakat', 'Accueil', 'home'], ['zakat-exp', 'Dépenses', 'receipt'], ['zakat-parties', 'Bénéficiaires', 'users'], ['zakat-reports', 'Relevés', 'file']],
   },
 };
 const SECTION_KEYS = Object.keys(SECTIONS);

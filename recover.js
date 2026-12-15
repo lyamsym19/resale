@@ -115,7 +115,7 @@ function makeRecoverSpace(K) {
       <button class="btn primary" data-action="${K.key}Exp">${icon('plus')} Dépense</button>
       <button class="btn" data-action="${K.key}ReportNew">${icon('file')} Nouveau relevé</button>
       <button class="btn ok" data-action="${K.key}Pay">${icon('in')} Remboursement reçu</button>
-      <a class="btn" href="#/${K.key}-cats">${icon('layers')} Catégories</a>
+      ${K.partyColl ? `<a class="btn" href="#/${K.key}-parties">${icon('users')} ${K.L.parties}</a>` : `<a class="btn" href="#/${K.key}-cats">${icon('layers')} Catégories</a>`}
     </div>`;
   }
   function expRows(list, { showRep = true } = {}) {
@@ -358,8 +358,8 @@ function makeRecoverSpace(K) {
     if (ensureFarmCats()) save();
     const e = id ? byId(db[K.exps], id) : null;
     const r = e && fRep(e), locked = repLocked(r);
-    const d = e || { date: today(), amount: '', catId: preset.catId || ui[`${K.key}_lastCat`] || '', supplier: '', note: '', walletId: ui[`${K.key}_lastWallet`] ?? '' };
-    const suppliers = [...new Set(db[K.exps].map((x) => x.supplier).filter(Boolean))].sort();
+    const d = e || { date: today(), amount: preset.amount || '', catId: preset.catId || ui[`${K.key}_lastCat`] || '', supplier: preset.party || '', note: '', walletId: ui[`${K.key}_lastWallet`] ?? '' };
+    const suppliers = [...new Set([...(K.partyColl ? db[K.partyColl].filter((x) => x.active !== false).map((x) => x.name) : []), ...db[K.exps].map((x) => x.supplier)].filter(Boolean))].sort((a, b) => a.localeCompare(b, 'fr'));
     openModal({
       title: e ? (locked ? 'Dépense (relevé envoyé)' : 'Modifier la dépense') : K.L.newExp,
       readOnly: locked,
@@ -380,6 +380,11 @@ function makeRecoverSpace(K) {
         if (amount <= 0) { toast('Montant invalide', 'bad'); return false; }
         if (!f.catId) { toast('Choisissez une catégorie', 'bad'); return false; }
         const rec = { date: f.date || today(), amount, catId: f.catId, supplier: f.supplier.trim(), note: f.note.trim(), walletId: f.walletId || '' };
+        if (K.partyColl) {
+          const before = db[K.partyColl].length, pt = rec.supplier ? partyFor(rec.supplier, rec.catId) : null;
+          rec.partyId = pt?.id || ''; if (pt) rec.supplier = pt.name;
+          if (db[K.partyColl].length > before) setTimeout(() => toast(`Nouveau bénéficiaire ajouté : ${pt.name}`), 1200);
+        }
         let x = e;
         if (x) Object.assign(x, rec); else { x = { id: uid(), createdAt: Date.now(), reportId: '', rejected: false, txId: '', ...rec }; db[K.exps].push(x); }
         syncFarmExpTx(x);
@@ -504,6 +509,7 @@ function makeRecoverSpace(K) {
       <div class="p-box"><b>À l'attention de :</b> ${esc(r.payer || farmPayer())} — ${K.payerRole}<div>Objet : ${K.L.object}</div>${r.note ? `<div>${esc(r.note)}</div>` : ''}</div>
       <h3 style="margin-top:18px">Récapitulatif par catégorie</h3>
       <table><thead><tr><th>Catégorie › sous-catégorie › sous-sous-catégorie</th><th class="num">Montant</th></tr></thead><tbody>${sumRows.join('')}</tbody></table>
+      ${K.partyColl ? partyPrintSummary(counted) : ''}
       <h3 style="margin-top:18px">Détail des dépenses (${counted.length})</h3>
       <table><thead><tr><th>Date</th><th>Catégorie</th><th>${K.partyLabel} / détail</th><th class="num">Montant</th></tr></thead><tbody>
         ${counted.map((e) => `<tr><td>${fmtDate(e.date)}</td><td>${esc(fcPath(e.catId))}</td><td>${esc([e.supplier, e.note].filter(Boolean).join(' — '))}</td><td class="num">${money(e.amount)}</td></tr>`).join('')}
@@ -602,6 +608,169 @@ function makeRecoverSpace(K) {
     [`${K.key}ReportShare`]: (d) => { const r = byId(db[K.reps], d.id); if (r) farmReportShare(r); },
     [`${K.key}ReportCsv`]: (d) => { const r = byId(db[K.reps], d.id); if (r) { downloadFile(farmReportCsvFile(r)); toast('Fichier Excel (CSV) téléchargé'); } },
   });
+
+  /* ------------------------------ Bénéficiaires ------------------------------ */
+  function partyPrintSummary() { return ''; }
+  function partyFor() { return null; }
+  if (K.partyColl) {
+    const PT = Object.fromEntries(K.partyTypes.map(([k, label, root]) => [k, { label, root }]));
+    const ptLabel = (k) => PT[k]?.label || 'Autre';
+    const parties = () => db[K.partyColl];
+    const pById = (id) => byId(parties(), id);
+    // Identifiant stable à partir du nom (même bénéficiaire = même fiche sur tous les appareils)
+    const partyKey = (name) => slugId(name) || Array.from(name.trim()).map((c) => c.codePointAt(0).toString(36)).join('').slice(0, 60);
+    const typeFromCat = (catId) => K.partyTypes.find(([, , root]) => root && fcChain(catId)[0]?.name === root)?.[0] || 'other';
+    partyFor = (name, catId) => {
+      const n = norm(name);
+      let pt = parties().find((x) => norm(x.name) === n);
+      if (!pt) {
+        const id = `${K.key}p-${partyKey(name)}`;
+        pt = pById(id) || { id, createdAt: Date.now(), name: name.trim(), type: typeFromCat(catId), phone: '', address: '', family: '', monthly: '', note: '', active: true };
+        if (!pById(id)) parties().push(pt);
+      }
+      return pt;
+    };
+    // Dépenses déjà saisies avec un nom mais sans fiche : on crée les fiches
+    const ensureParties = () => {
+      let ch = false;
+      for (const e of db[K.exps]) if (e.supplier && !(e.partyId && pById(e.partyId))) { e.partyId = partyFor(e.supplier, e.catId).id; ch = true; }
+      return ch;
+    };
+    const pExps = (id) => db[K.exps].filter((e) => e.partyId === id);
+    const pStats = (id) => {
+      const ex = pExps(id).filter(fCounted), y = today().slice(0, 4);
+      const last = ex.reduce((m, e) => (e.date > m ? e.date : m), '');
+      return { total: sum(ex, (e) => num(e.amount)), year: sum(ex.filter((e) => e.date.startsWith(y)), (e) => num(e.amount)), count: ex.length, last };
+    };
+    const defaultCat = (pt) => {
+      const root = db[K.cats_coll].find((c) => !c.parentId && c.name === PT[pt.type]?.root);
+      if (!root) return '';
+      const sal = pt.type === 'teacher' && fcKids(root.id).find((c) => /salaire/i.test(c.name));
+      return (sal || root).id;
+    };
+    partyPrintSummary = (list) => {
+      const m = new Map();
+      for (const e of list) { const k = e.partyId || ''; m.set(k, (m.get(k) || 0) + num(e.amount)); }
+      if (m.size < 1) return '';
+      const rows = [...m.entries()].sort((a, b) => b[1] - a[1]);
+      return `<h3 style="margin-top:18px">Récapitulatif par ${K.partyLabel.toLowerCase()}</h3>
+        <table><thead><tr><th>${K.partyLabel}</th><th>Type</th><th class="num">Montant</th></tr></thead><tbody>
+        ${rows.map(([id, v]) => { const pt = pById(id); return `<tr><td>${esc(pt?.name || '(non précisé)')}</td><td>${pt ? esc(ptLabel(pt.type)) : ''}</td><td class="num">${money(v)}</td></tr>`; }).join('')}</tbody></table>`;
+    };
+
+    const partyRows = (list) => list.map(({ p: pt, st }) => `<tr class="clickable" data-action="go" data-href="#/${K.key}-party/${pt.id}">
+      ${td('', `${esc(pt.name)} <span class="badge">${esc(ptLabel(pt.type))}</span>${pt.active === false ? ' <span class="badge bad">inactif</span>' : ''}`, 'td-main')}
+      ${td('Téléphone', pt.phone ? `<a href="tel:${esc(pt.phone)}">${esc(pt.phone)}</a>` : '—')}
+      ${td('Dernière aide', st.last ? fmtDate(st.last) : '—')}
+      ${td('Cette année', money(st.year), 'num')}
+      ${td('Total reçu', `<b>${money(st.total)}</b>`, 'num')}
+      ${td('', btnI(`${K.key}PartyAid`, 'plus', 'Nouvelle aide', `data-id="${pt.id}"`) + btnI(`${K.key}Party`, 'edit', 'Modifier', `data-id="${pt.id}"`), 'td-actions')}</tr>`);
+
+    function viewParties() {
+      if (ensureFarmCats() | ensureParties()) save();
+      const q0 = `${K.key}_pq`, t0 = `${K.key}_pt`, a0 = `${K.key}_pa`;
+      ui[q0] ??= ''; ui[t0] ??= ''; ui[a0] ??= 'active';
+      const html = `<div class="toolbar">
+          <input class="search" type="search" placeholder="Nom, téléphone, adresse…" data-filter="${q0}" value="${esc(ui[q0])}">
+          <select data-filter="${t0}">${opts([['', 'Tous les types'], ...K.partyTypes.map(([k, l]) => [k, l])], ui[t0])}</select>
+          <select data-filter="${a0}">${opts([['active', 'Actifs'], ['inactive', 'Inactifs'], ['', 'Tous']], ui[a0])}</select>
+        </div><div id="list"></div>`;
+      const list = () => {
+        if (!parties().length) return empty('users', `Aucun ${K.partyLabel.toLowerCase()} pour le moment.`, `<button class="btn primary" data-action="${K.key}Party">${icon('plus')} Ajouter un ${K.partyLabel.toLowerCase()}</button>`);
+        const q = norm(ui[q0]);
+        const rows = parties().filter((x) => (!ui[t0] || x.type === ui[t0]) && (!ui[a0] || (ui[a0] === 'active') === (x.active !== false)) && (!q || norm(`${x.name} ${x.phone} ${x.address} ${x.note}`).includes(q)))
+          .map((x) => ({ p: x, st: pStats(x.id) })).sort((a, b) => (b.st.last || '').localeCompare(a.st.last || '') || a.p.name.localeCompare(b.p.name, 'fr'));
+        if (!rows.length) return empty('eye', 'Aucun résultat.');
+        const chips = `<div class="chips">${K.partyTypes.map(([k, l]) => { const r = rows.filter((x) => x.p.type === k); return r.length ? `<div class="chip">${esc(l)} (${r.length})<b>${money(sum(r, (x) => x.st.year))}</b></div>` : ''; }).join('')}</div>`;
+        const foot = `<tfoot><tr>${td('', `${rows.length} ${K.partyLabel.toLowerCase()}(s)`, 'td-main')}${td('', '')}${td('', '')}${td('Cette année', money(sum(rows, (x) => x.st.year)), 'num')}${td('Total', money(sum(rows, (x) => x.st.total)), 'num')}${td('', '')}</tr></tfoot>`;
+        return chips + table([K.partyLabel, 'Téléphone', 'Dernière aide', 'Cette année#', 'Total reçu#', ''], partyRows(rows), foot);
+      };
+      return { title: K.L.parties, html, list, actions: `<button class="btn primary" data-action="${K.key}Party">${icon('plus')}<span class="lbl">${K.partyLabel}</span></button>` };
+    }
+
+    function viewParty(id) {
+      if (ensureParties()) save();
+      const pt = pById(id);
+      if (!pt) return { title: K.partyLabel, html: empty('eye', 'Fiche introuvable.', `<a class="btn" href="#/${K.key}-parties">Retour</a>`) };
+      const st = pStats(id), ex = pExps(id).sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || 0) - (a.createdAt || 0));
+      const { t } = catTotals(ex.filter(fCounted));
+      const html = `
+        <p><a href="#/${K.key}-parties" class="small">← ${K.L.parties}</a></p>
+        <div class="grid kpis">
+          <div class="card kpi accent"><div class="label">Total reçu</div><div class="value">${money(st.total)}</div><div class="sub">${st.count} aide(s)</div></div>
+          <div class="card kpi"><div class="label">Cette année</div><div class="value">${money(st.year)}</div><div class="sub">${today().slice(0, 4)}</div></div>
+          <div class="card kpi"><div class="label">Dernière aide</div><div class="value" style="font-size:20px">${st.last ? fmtDate(st.last) : '—'}</div><div class="sub">${esc(ptLabel(pt.type))}</div></div>
+          <div class="card kpi"><div class="label">${pt.type === 'teacher' ? 'Salaire mensuel' : pt.type === 'needy' ? 'Personnes au foyer' : 'Statut'}</div><div class="value" style="font-size:20px">${pt.type === 'teacher' ? money(pt.monthly) : pt.type === 'needy' ? esc(pt.family || '—') : pt.active === false ? 'Inactif' : 'Actif'}</div><div class="sub">${pt.active === false ? 'inactif' : 'actif'}</div></div>
+        </div>
+        <div class="actions-row" style="margin-bottom:14px">
+          <button class="btn primary" data-action="${K.key}PartyAid" data-id="${id}">${icon('plus')} ${pt.type === 'teacher' ? 'Payer le salaire' : 'Nouvelle aide'}</button>
+          <button class="btn" data-action="${K.key}Party" data-id="${id}">${icon('edit')} Modifier la fiche</button>
+        </div>
+        <div class="grid-2">
+          <div class="card section"><h3>Fiche</h3>
+            <dl class="info-list">
+              <dt>Type</dt><dd>${esc(ptLabel(pt.type))}</dd>
+              <dt>Téléphone</dt><dd>${pt.phone ? `<a href="tel:${esc(pt.phone)}">${esc(pt.phone)}</a>` : '—'}</dd>
+              <dt>Adresse</dt><dd>${esc(pt.address || '—')}</dd>
+              ${pt.type === 'needy' ? `<dt>Personnes au foyer</dt><dd>${esc(pt.family || '—')}</dd>` : ''}
+              ${pt.type === 'teacher' ? `<dt>Salaire mensuel</dt><dd>${money(pt.monthly)}</dd>` : ''}
+              ${pt.note ? `<dt>Situation / note</dt><dd>${esc(pt.note)}</dd>` : ''}
+            </dl>
+          </div>
+          <div class="card section"><h3>Aides par catégorie</h3>${catTree(ex.filter(fCounted))}</div>
+        </div>
+        <div class="card section"><h3>Historique des aides</h3>
+          ${ex.length ? table(['Date · catégorie', 'Description', 'Statut', 'Montant#', ''], expRows(ex)) : '<p class="muted small">Aucune aide enregistrée.</p>'}
+        </div>`;
+      return { title: pt.name, html, actions: `<button class="btn primary" data-action="${K.key}PartyAid" data-id="${id}">${icon('plus')}<span class="lbl">Aide</span></button>` };
+    }
+
+    function partyForm(id) {
+      const pt = id ? pById(id) : null;
+      const d = pt || { name: '', type: K.partyTypes[0][0], phone: '', address: '', family: '', monthly: '', note: '', active: true };
+      const used = pt && pExps(pt.id).length;
+      openModal({
+        title: pt ? `Modifier — ${pt.name}` : `Nouveau ${K.partyLabel.toLowerCase()}`,
+        body: `<div class="form-grid">
+          ${field('Nom complet *', inp('name', d.name, 'required autocomplete="off"'), 'full')}
+          ${field('Type', sel('type', K.partyTypes.map(([k, l]) => [k, l]), d.type))}
+          ${field('Téléphone', inp('phone', d.phone, 'type="tel"'))}
+          ${field('Adresse', inp('address', d.address), 'full')}
+          <div class="p-needy">${field('Personnes au foyer', numInp('family', d.family, 'min="0" step="1"'))}</div>
+          <div class="p-teacher">${field('Salaire mensuel', numInp('monthly', d.monthly, 'min="0"'))}</div>
+          ${field('Situation / note', inp('note', d.note, 'placeholder="ex. veuve avec 3 enfants, maison à rénover…"'), 'full')}
+          ${pt ? `<label class="check"><input type="checkbox" name="active" ${d.active !== false ? 'checked' : ''}> Actif</label>` : ''}
+        </div>`,
+        footExtra: pt ? `<button type="button" class="btn danger" data-action="${K.key}PartyDel" data-id="${pt.id}" ${used ? 'disabled title="Ce bénéficiaire a des aides : désactivez-le plutôt"' : ''}>${icon('trash')} Supprimer</button>` : '',
+        onMount(form) {
+          const upd = () => { const t = form.elements.type.value; $('.p-needy', form).hidden = t !== 'needy'; $('.p-teacher', form).hidden = t !== 'teacher'; };
+          form.elements.type.addEventListener('change', upd); upd();
+        },
+        onSubmit(f) {
+          const name = f.name.trim();
+          if (!name) { toast('Le nom est obligatoire', 'bad'); return false; }
+          if (parties().some((x) => x.id !== id && norm(x.name) === norm(name))) { toast('Ce nom existe déjà', 'bad'); return false; }
+          const rec = { name, type: f.type, phone: f.phone.trim(), address: f.address.trim(), family: f.family, monthly: num(f.monthly) || '', note: f.note.trim(), active: pt ? f.active === 'on' : true };
+          if (pt) {
+            Object.assign(pt, rec);
+            for (const e of pExps(pt.id)) { e.supplier = name; if (e.txId) syncFarmExpTx(e); }
+          } else parties().push({ id: `${K.key}p-${partyKey(name)}-${uid().slice(-4)}`, createdAt: Date.now(), ...rec });
+          commit(); toast(`${K.partyLabel} enregistré`);
+        },
+      });
+    }
+
+    Object.assign(ROUTES, { [`${K.key}-parties`]: viewParties, [`${K.key}-party`]: (id) => viewParty(id) });
+    Object.assign(ACTIONS, {
+      [`${K.key}Party`]: (d) => partyForm(d.id),
+      [`${K.key}PartyAid`]: (d) => { const pt = pById(d.id); if (!pt) return; if (ensureFarmCats()) save(); farmExpForm(null, { party: pt.name, catId: defaultCat(pt), amount: pt.type === 'teacher' && pt.monthly ? pt.monthly : '' }); },
+      [`${K.key}PartyDel`]: (d) => {
+        const pt = pById(d.id); if (!pt || pExps(pt.id).length) return;
+        if (!confirm(`Supprimer « ${pt.name} » ?`)) return;
+        db[K.partyColl] = parties().filter((x) => x.id !== pt.id); closeModal(); commit(); go(`#/${K.key}-parties`);
+      },
+    });
+  }
 }
 
 makeRecoverSpace({
@@ -615,7 +784,9 @@ makeRecoverSpace({
   key: 'zakat', name: 'Zakat', payer: 'TAIBA JAMIA', payerRole: 'association', who: "l'association", whoTo: "l'association",
   cats_coll: 'zakatCats', exps: 'zakatExpenses', reps: 'zakatReports', catPrefix: 'zc', numPrefix: 'ZKT',
   txPrefix: 'Zakat', refundLabel: 'Remboursement zakat', partyLabel: 'Bénéficiaire', notePh: 'ex. aide pour loyer, facture de matériaux, salaire de novembre…',
-  L: { exps: 'Dépenses de zakat', newExp: 'Nouvelle dépense de zakat', cats: 'Catégories de zakat', settings: 'Réglages de la zakat', nameField: "Nom de l'espace", printTitle: 'Relevé de zakat', object: 'remboursement de la zakat avancée' },
+  partyColl: 'zakatParties',
+  partyTypes: [['needy', 'Nécessiteux / démuni', 'Nécessiteux et démunis'], ['renovation', 'Rénovation de maison', 'Rénovation de maison'], ['teacher', 'Enseignant du Coran', 'Enseignants du Coran'], ['other', 'Autre', '']],
+  L: { parties: 'Bénéficiaires', exps: 'Dépenses de zakat', newExp: 'Nouvelle dépense de zakat', cats: 'Catégories de zakat', settings: 'Réglages de la zakat', nameField: "Nom de l'espace", printTitle: 'Relevé de zakat', object: 'remboursement de la zakat avancée' },
   cats: [
     ['Nécessiteux et démunis', [['Aide alimentaire', ['Couffin / denrées', 'Pain & lait']], ['Aide financière', []], ['Santé & médicaments', []], ['Vêtements', []], ['Loyer & factures', ['Loyer', 'Électricité / gaz', 'Eau']], ['Scolarité', []]]],
     ['Rénovation de maison', [['Maçonnerie', []], ['Toiture & étanchéité', []], ['Plomberie', []], ['Électricité', []], ['Peinture & finitions', []], ['Portes & fenêtres', []], ['Matériaux', []], ["Main-d'œuvre", []]]],
