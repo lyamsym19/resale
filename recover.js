@@ -99,7 +99,7 @@ function makeRecoverSpace(K) {
     const old = e.txId ? byId(db.transactions, e.txId) : null;
     if (!e.walletId) { if (old) db.transactions = db.transactions.filter((t) => t.id !== old.id); e.txId = ''; return; }
     // Pas de expCat : la dépense n'entre pas dans les dépenses du commerce
-    const rec = { date: e.date, type: 'out', walletId: e.walletId, amount: round2(num(e.amount)), [`${K.key}ExpId`]: e.id, expCat: '', expSub: '', category: `${K.txPrefix} › ${fcPath(e.catId)}`, note: [e.supplier, e.note].filter(Boolean).join(' — ') };
+    const rec = { date: e.date, type: 'out', walletId: e.walletId, amount: round2(num(e.amount)), [`${K.key}ExpId`]: e.id, expCat: '', expSub: '', category: `${K.txPrefix} › ${fcPath(e.catId)}`, note: [e.supplier, artName(e) && `artisan : ${artName(e)}`, e.note].filter(Boolean).join(' — ') };
     if (old) Object.assign(old, rec); else { addTx(rec); e.txId = db.transactions[db.transactions.length - 1].id; }
   }
   function syncFarmPayTx(r, p) {
@@ -123,7 +123,7 @@ function makeRecoverSpace(K) {
       const [lbl, cls] = expState(e);
       return `<tr class="clickable ${e.rejected ? 'rejected' : ''}" data-action="${K.key}Exp" data-id="${e.id}">
         ${td('', `${fmtDate(e.date)} · ${esc(fcPath(e.catId))}`, 'td-main')}
-        ${td('Description', `${e.supplier ? `<b>${esc(e.supplier)}</b> ` : ''}${esc(e.note || '')}${e.walletId ? ` <span class="muted small">· ${esc(walletName(e.walletId))}</span>` : ''}` || '—')}
+        ${td('Description', `${e.supplier ? `<b>${esc(e.supplier)}</b> ` : ''}${artTag(e)}${esc(e.note || '')}${e.walletId ? ` <span class="muted small">· ${esc(walletName(e.walletId))}</span>` : ''}` || '—')}
         ${showRep ? td('Statut', `<span class="badge ${cls}">${esc(lbl)}</span>`) : ''}
         ${td('Montant', `<b>${money(e.amount)}</b>`, 'num')}
         ${td('', btnI(`${K.key}Exp`, 'edit', 'Modifier', `data-id="${e.id}"`) + btnI(`${K.key}ExpDel`, 'trash', 'Supprimer', `data-id="${e.id}"`, 'danger'), 'td-actions')}</tr>`;
@@ -177,7 +177,7 @@ function makeRecoverSpace(K) {
     if (ensureFarmCats()) save();
     ui[`${K.key}_q`] ??= ''; ui[`${K.key}_m`] ??= ''; ui[`${K.key}_c`] ??= ''; ui[`${K.key}_s`] ??= '';
     const html = `<div class="toolbar">
-        <input class="search" type="search" placeholder="${K.partyLabel}, description…" data-filter="${K.key}_q" value="${esc(ui[`${K.key}_q`])}">
+        <input class="search" type="search" placeholder="${K.partyLabel}${K.artisanColl ? ', artisan' : ''}, description…" data-filter="${K.key}_q" value="${esc(ui[`${K.key}_q`])}">
         <select data-filter="${K.key}_c">${opts(fcOptions(), ui[`${K.key}_c`])}</select>
         <select data-filter="${K.key}_s">${opts([['', 'Tous les statuts'], ['free', 'Non déclarées'], ['pending', 'En attente de remboursement'], ['paid', 'Remboursées'], ['rejected', 'Refusées']], ui[`${K.key}_s`])}</select>
         <input type="month" data-filter="${K.key}_m" value="${esc(ui[`${K.key}_m`])}" title="Mois">
@@ -186,7 +186,7 @@ function makeRecoverSpace(K) {
       if (!db[K.exps].length) return empty('receipt', 'Aucune dépense pour le moment.', `<button class="btn primary" data-action="${K.key}Exp">${icon('plus')} Ajouter une dépense</button>`);
       const q = norm(ui[`${K.key}_q`]), sub = ui[`${K.key}_c`] ? fcSubtree(ui[`${K.key}_c`]) : null;
       const rows = db[K.exps].filter((e) => (!ui[`${K.key}_m`] || e.date.startsWith(ui[`${K.key}_m`])) && (!sub || sub.has(e.catId)) && (!ui[`${K.key}_s`] || expState(e)[2] === ui[`${K.key}_s`])
-        && (!q || norm(`${e.supplier} ${e.note} ${fcPath(e.catId)}`).includes(q)))
+        && (!q || norm(`${e.supplier} ${artName(e)} ${e.note} ${fcPath(e.catId)}`).includes(q)))
         .sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || 0) - (a.createdAt || 0));
       if (!rows.length) return empty('eye', 'Aucun résultat pour ces filtres.');
       const tot = (k) => sum(rows.filter((e) => expState(e)[2] === k), (e) => num(e.amount));
@@ -256,7 +256,7 @@ function makeRecoverSpace(K) {
       <div class="card section"><h3>Dépenses du relevé</h3>
         ${ex.length ? table(['Date · catégorie', 'Description', 'Montant#', ''], ex.map((e) => `<tr class="${e.rejected ? 'rejected' : ''}">
           ${td('', `${fmtDate(e.date)} · ${esc(fcPath(e.catId))}${e.rejected ? ' <span class="badge bad">refusée</span>' : ''}`, 'td-main')}
-          ${td('Description', `${e.supplier ? `<b>${esc(e.supplier)}</b> ` : ''}${esc(e.note || '')}` || '—')}
+          ${td('Description', `${e.supplier ? `<b>${esc(e.supplier)}</b> ` : ''}${artTag(e)}${esc(e.note || '')}` || '—')}
           ${td('Montant', money(e.amount), 'num')}
           ${td('', (draft ? btnI(`${K.key}Exp`, 'edit', 'Modifier', `data-id="${e.id}"`) + btnI(`${K.key}ReportRemove`, 'x', 'Retirer du relevé', `data-id="${e.id}"`) : '') + (st !== 'paid' || e.rejected ? `<button type="button" class="btn sm" data-action="${K.key}Reject" data-id="${e.id}">${e.rejected ? 'Rétablir' : 'Refuser'}</button>` : ''), 'td-actions')}</tr>`), `<tfoot><tr>${td('', 'Total', 'td-main')}${td('', '')}${td('Total', money(repTotal(r)), 'num')}${td('', '')}</tr></tfoot>`) : '<p class="muted small">Aucune dépense dans ce relevé.</p>'}
       </div>
@@ -358,7 +358,7 @@ function makeRecoverSpace(K) {
     if (ensureFarmCats()) save();
     const e = id ? byId(db[K.exps], id) : null;
     const r = e && fRep(e), locked = repLocked(r);
-    const d = e || { date: today(), amount: preset.amount || '', catId: preset.catId || ui[`${K.key}_lastCat`] || '', supplier: preset.party || '', note: '', walletId: ui[`${K.key}_lastWallet`] ?? '' };
+    const d = e || { date: today(), amount: preset.amount || '', catId: preset.catId || ui[`${K.key}_lastCat`] || '', supplier: preset.party || '', artisanId: preset.artisanId || '', note: '', walletId: ui[`${K.key}_lastWallet`] ?? '' };
     const suppliers = [...new Set([...(K.partyColl ? db[K.partyColl].filter((x) => x.active !== false).map((x) => x.name) : []), ...db[K.exps].map((x) => x.supplier)].filter(Boolean))].sort((a, b) => a.localeCompare(b, 'fr'));
     openModal({
       title: e ? (locked ? 'Dépense (relevé envoyé)' : 'Modifier la dépense') : K.L.newExp,
@@ -369,12 +369,13 @@ function makeRecoverSpace(K) {
         ${field('Montant *', numInp('amount', d.amount, 'min="0.01" required'))}
         ${catPickerHtml(d.catId)}
         ${field(K.partyLabel, inp('supplier', d.supplier, 'list="farmSup" autocomplete="off"') + `<datalist id="farmSup">${suppliers.map((s) => `<option value="${esc(s)}">`).join('')}</datalist>`)}
+        ${artFieldHtml(d)}
         ${field('Payé avec', sel('walletId', [['', 'Mon argent (hors trésorerie)'], ...walletOpts()], d.walletId || ''))}
         ${field('Description / détail', inp('note', d.note, `placeholder="${esc(K.notePh)}"`), 'full')}
       </div></fieldset>
       ${r && !locked ? `<p class="hint">Dans le relevé brouillon ${esc(r.number)}.</p>` : ''}`,
       footExtra: e && !locked ? `<button type="button" class="btn danger" data-action="${K.key}ExpDel" data-id="${e.id}">${icon('trash')} Supprimer</button>` : '',
-      onMount(form) { if (!locked) bindCatPicker(form); },
+      onMount(form) { if (!locked) bindCatPicker(form); bindArtField(form); },
       onSubmit(f) {
         const amount = round2(num(f.amount));
         if (amount <= 0) { toast('Montant invalide', 'bad'); return false; }
@@ -385,6 +386,11 @@ function makeRecoverSpace(K) {
           const before = db[K.partyColl].length, pt = rec.supplier ? partyFor(rec.supplier, rec.catId) : null;
           rec.partyId = pt?.id || ''; if (pt) rec.supplier = pt.name;
           if (db[K.partyColl].length > before) setTimeout(() => toast(`Nouveau bénéficiaire ajouté : ${pt.name}`), 1200);
+        }
+        if (K.artisanColl) {
+          const an = (f.artisan || '').trim(), before = db[K.artisanColl].length, ar = an ? artisanFor(an, rec.catId) : null;
+          rec.artisanId = ar?.id || '';
+          if (db[K.artisanColl].length > before) setTimeout(() => toast(`Nouvel artisan ajouté : ${ar.name}${ar.trade ? ` (${ar.trade})` : ''}`), 2000);
         }
         let x = e;
         if (x) Object.assign(x, rec); else { x = { id: uid(), createdAt: Date.now(), reportId: '', rejected: false, txId: '', ...rec }; db[K.exps].push(x); }
@@ -511,9 +517,10 @@ function makeRecoverSpace(K) {
       <h3 style="margin-top:18px">Récapitulatif par catégorie</h3>
       <table><thead><tr><th>Catégorie › sous-catégorie › sous-sous-catégorie</th><th class="num">Montant</th></tr></thead><tbody>${sumRows.join('')}</tbody></table>
       ${K.partyColl ? partyPrintSummary(counted) : ''}
+      ${K.artisanColl ? artPrintSummary(counted) : ''}
       <h3 style="margin-top:18px">Détail des dépenses (${counted.length})</h3>
       <table><thead><tr><th>Date</th><th>Catégorie</th><th>${K.partyLabel} / détail</th><th class="num">Montant</th></tr></thead><tbody>
-        ${counted.map((e) => `<tr><td>${fmtDate(e.date)}</td><td>${esc(fcPath(e.catId))}</td><td>${esc([e.supplier, e.note].filter(Boolean).join(' — '))}</td><td class="num">${money(e.amount)}</td></tr>`).join('')}
+        ${counted.map((e) => `<tr><td>${fmtDate(e.date)}</td><td>${esc(fcPath(e.catId))}</td><td>${esc([e.supplier, artName(e) && `artisan : ${artName(e)}`, e.note].filter(Boolean).join(' — '))}</td><td class="num">${money(e.amount)}</td></tr>`).join('')}
       </tbody></table>
       ${rej.length ? `<p style="margin-top:10px"><small>Dépenses refusées (non comptées) : ${rej.map((e) => `${fmtDate(e.date)} ${esc(fcPath(e.catId))} ${money(e.amount)}`).join(' ; ')}</small></p>` : ''}
       <div class="p-totals">
@@ -531,10 +538,12 @@ function makeRecoverSpace(K) {
   }
   function farmReportCsvFile(r) {
     const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`, n = (v) => String(round2(num(v))).replace('.', ',');
-    const rows = [['Date', 'Catégorie', 'Sous-catégorie', 'Sous-sous-catégorie', K.partyLabel, 'Détail', 'Montant', 'Statut']];
-    for (const e of repExpenses(r)) { const ch = fcChain(e.catId).map((c) => c.name); rows.push([fmtDate(e.date), ch[0] || '', ch[1] || '', ch[2] || '', e.supplier, e.note, n(e.amount), e.rejected ? 'Refusée' : 'À rembourser']); }
-    rows.push(['', '', '', '', '', 'TOTAL', n(repTotal(r)), '']);
-    const csv = '﻿' + rows.map((x) => x.map((v, i) => (i === 6 ? v : q(v))).join(';')).join('\r\n');
+    const A = !!K.artisanColl;
+    const rows = [['Date', 'Catégorie', 'Sous-catégorie', 'Sous-sous-catégorie', K.partyLabel, ...(A ? ['Artisan'] : []), 'Détail', 'Montant', 'Statut']];
+    for (const e of repExpenses(r)) { const ch = fcChain(e.catId).map((c) => c.name); rows.push([fmtDate(e.date), ch[0] || '', ch[1] || '', ch[2] || '', e.supplier, ...(A ? [artName(e, true)] : []), e.note, n(e.amount), e.rejected ? 'Refusée' : 'À rembourser']); }
+    rows.push(['', '', '', '', '', ...(A ? [''] : []), 'TOTAL', n(repTotal(r)), '']);
+    const mi = A ? 7 : 6;
+    const csv = '﻿' + rows.map((x) => x.map((v, i) => (i === mi ? v : q(v))).join(';')).join('\r\n');
     return new File([csv], `releve-${r.number}.csv`, { type: 'text/csv' });
   }
   async function farmReportShare(r) {
@@ -612,6 +621,12 @@ function makeRecoverSpace(K) {
 
   /* ------------------------------ Bénéficiaires ------------------------------ */
   function partyPrintSummary() { return ''; }
+  function artName() { return ''; }
+  function artTag() { return ''; }
+  function artFieldHtml() { return ''; }
+  function bindArtField() {}
+  function artisanFor() { return null; }
+  function artPrintSummary() { return ''; }
   function partyFor() { return null; }
   function findParty() { return null; }
   function checkPartyType() { return true; }
@@ -682,6 +697,7 @@ function makeRecoverSpace(K) {
         ${rows.map(([id, v]) => { const pt = pById(id); return `<tr><td>${esc(pt?.name || '(non précisé)')}</td><td>${pt ? esc(ptLabels(pt)) : ''}</td><td class="num">${money(v)}</td></tr>`; }).join('')}</tbody></table>`;
     };
 
+    let partyArtisansCard = () => '';
     const partyRows = (list) => list.map(({ p: pt, st }) => `<tr class="clickable" data-action="go" data-href="#/${K.key}-party/${pt.id}">
       ${td('', `${esc(pt.name)} ${ptBadges(pt)}${pt.active === false ? ' <span class="badge bad">inactif</span>' : ''}`, 'td-main')}
       ${td('Téléphone', pt.phone ? `<a href="tel:${esc(pt.phone)}">${esc(pt.phone)}</a>` : '—')}
@@ -709,7 +725,7 @@ function makeRecoverSpace(K) {
         const foot = `<tfoot><tr>${td('', `${rows.length} ${K.partyLabel.toLowerCase()}(s)`, 'td-main')}${td('', '')}${td('', '')}${td('Cette année', money(sum(rows, (x) => x.st.year)), 'num')}${td('Total', money(sum(rows, (x) => x.st.total)), 'num')}${td('', '')}</tr></tfoot>`;
         return chips + table([K.partyLabel, 'Téléphone', 'Dernière aide', 'Cette année#', 'Total reçu#', ''], partyRows(rows), foot);
       };
-      return { title: K.L.parties, html, list, actions: `<button class="btn primary" data-action="${K.key}Party">${icon('plus')}<span class="lbl">${K.partyLabel}</span></button>` };
+      return { title: K.L.parties, html, list, actions: `${K.artisanColl ? `<a class="btn" href="#/${K.key}-artisans">${icon('tool')}<span class="lbl">Artisans</span></a>` : ''}<button class="btn primary" data-action="${K.key}Party">${icon('plus')}<span class="lbl">${K.partyLabel}</span></button>` };
     }
 
     function viewParty(id) {
@@ -744,6 +760,7 @@ function makeRecoverSpace(K) {
           </div>
           <div class="card section"><h3>Aides par catégorie</h3>${catTree(ex.filter(fCounted))}</div>
         </div>
+        ${partyArtisansCard(ex)}
         <div class="card section"><h3>Historique des aides</h3>
           ${ex.length ? table(['Date · catégorie', 'Description', 'Statut', 'Montant#', ''], expRows(ex)) : '<p class="muted small">Aucune aide enregistrée.</p>'}
         </div>`;
@@ -797,6 +814,169 @@ function makeRecoverSpace(K) {
         db[K.partyColl] = parties().filter((x) => x.id !== pt.id); closeModal(); commit(); go(`#/${K.key}-parties`);
       },
     });
+
+    /* ------------------------------ Artisans ------------------------------ */
+    // Les artisans (menuisier, plombier, maçon…) réalisent les travaux chez les bénéficiaires.
+    // Une aide peut indiquer l'artisan payé ; le bénéficiaire reste celui qui reçoit l'aide.
+    if (K.artisanColl) {
+      const TRADES = ['Maçon', 'Menuisier', 'Plombier', 'Électricien', 'Peintre', 'Carreleur', 'Ferronnier / soudeur', 'Étancheur', 'Plâtrier', 'Vitrier', 'Manœuvre', 'Autre'];
+      // Métier deviné depuis la sous-catégorie de rénovation
+      const TRADE_FROM_CAT = [[/ma[cç]onn/i, 'Maçon'], [/plomb/i, 'Plombier'], [/[ée]lectri/i, 'Électricien'], [/peint|finition/i, 'Peintre'], [/porte|fen[eê]tre|menuis|bois/i, 'Menuisier'], [/toit|[ée]tanch/i, 'Étancheur'], [/carrel/i, 'Carreleur'], [/fer|soud/i, 'Ferronnier / soudeur'], [/pl[aâ]tr/i, 'Plâtrier'], [/vitr/i, 'Vitrier']];
+      const CAT_FROM_TRADE = [[/ma[cç]on/i, /ma[cç]onn/i], [/plomb/i, /plomb/i], [/[ée]lectri/i, /[ée]lectri/i], [/peint/i, /peint/i], [/menuis|vitr/i, /porte|fen[eê]tre/i], [/[ée]tanch/i, /toit|[ée]tanch/i], [/.*/, /main/i]];
+      const tradeFromCat = (catId) => { const n = fcChain(catId).map((c) => c.name).reverse(); for (const x of n) for (const [re, t] of TRADE_FROM_CAT) if (re.test(x)) return t; return ''; };
+      const arts = () => db[K.artisanColl];
+      const aById = (id) => byId(arts(), id);
+      const isRenoCat = (catId) => fcChain(catId)[0]?.name === PT.renovation?.root;
+      const aExps = (id) => db[K.exps].filter((e) => e.artisanId === id);
+      const aStats = (id) => {
+        const ex = aExps(id).filter(fCounted), y = today().slice(0, 4);
+        return { total: sum(ex, (e) => num(e.amount)), year: sum(ex.filter((e) => e.date.startsWith(y)), (e) => num(e.amount)), count: ex.length, last: ex.reduce((m, e) => (e.date > m ? e.date : m), ''), houses: new Set(ex.map((e) => e.partyId).filter(Boolean)).size };
+      };
+      artName = (e, withTrade) => { const a = e?.artisanId ? aById(e.artisanId) : null; return a ? `${a.name}${withTrade && a.trade ? ` (${a.trade})` : ''}` : ''; };
+      artTag = (e) => { const a = e?.artisanId ? aById(e.artisanId) : null; return a ? `<span class="badge art-tag" title="Artisan">${icon('tool')} ${esc(a.name)}${a.trade ? ` · ${esc(a.trade)}` : ''}</span> ` : ''; };
+      artisanFor = (name, catId) => {
+        let a = arts().find((x) => norm(x.name) === norm(name));
+        if (!a) { a = { id: `${K.key}a-${partyKey(name)}-${uid().slice(-4)}`, createdAt: Date.now(), name: name.trim(), trade: tradeFromCat(catId), phone: '', note: '', active: true }; arts().push(a); }
+        return a;
+      };
+      artFieldHtml = (d) => {
+        const names = arts().filter((x) => x.active !== false).sort(byName);
+        const cur = d.artisanId ? aById(d.artisanId)?.name || '' : '';
+        return `<div class="p-art full" ${cur || isRenoCat(d.catId) ? '' : 'hidden'}>${field('Artisan qui a fait les travaux', inp('artisan', cur, 'list="artList" autocomplete="off" placeholder="ex. menuisier, plombier… (facultatif)"') + `<datalist id="artList">${names.map((a) => `<option value="${esc(a.name)}">${esc(a.trade || '')}</option>`).join('')}</datalist>`)}</div>`;
+      };
+      bindArtField = (form) => {
+        const box = $('.p-art', form); if (!box) return;
+        // Affiché pour la rénovation ; ailleurs, un lien permet quand même d'indiquer un artisan
+        let forced = false;
+        const link = document.createElement('a');
+        link.href = '#'; link.className = 'small art-show'; link.textContent = '+ Indiquer un artisan';
+        link.onclick = (ev) => { ev.preventDefault(); forced = true; upd(); form.elements.artisan.focus(); };
+        box.after(link);
+        const upd = () => { box.hidden = !(forced || isRenoCat(form.elements.catId.value) || form.elements.artisan.value.trim()); link.hidden = !box.hidden; };
+        form.addEventListener('change', upd); upd();
+      };
+      artPrintSummary = (list) => {
+        const m = new Map();
+        for (const e of list) if (e.artisanId) m.set(e.artisanId, (m.get(e.artisanId) || 0) + num(e.amount));
+        if (!m.size) return '';
+        return `<h3 style="margin-top:18px">Récapitulatif par artisan</h3>
+          <table><thead><tr><th>Artisan</th><th>Métier</th><th>Chez</th><th class="num">Montant</th></tr></thead><tbody>
+          ${[...m.entries()].sort((a, b) => b[1] - a[1]).map(([id, v]) => { const a = aById(id); const who = [...new Set(list.filter((e) => e.artisanId === id).map((e) => e.supplier).filter(Boolean))].join(', '); return `<tr><td>${esc(a?.name || '')}</td><td>${esc(a?.trade || '')}</td><td>${esc(who)}</td><td class="num">${money(v)}</td></tr>`; }).join('')}</tbody></table>`;
+      };
+      partyArtisansCard = (ex) => {
+        const m = new Map();
+        for (const e of ex.filter(fCounted)) if (e.artisanId) m.set(e.artisanId, (m.get(e.artisanId) || 0) + num(e.amount));
+        if (!m.size) return '';
+        return `<div class="card section"><h3>Artisans intervenus</h3><div class="list farm-list">${[...m.entries()].sort((a, b) => b[1] - a[1]).map(([id, v]) => { const a = aById(id); return a ? `<a class="list-item" href="#/${K.key}-artisan/${id}"><span><b>${esc(a.name)}</b> <span class="muted small">${esc(a.trade || '')}</span></span><b>${money(v)}</b></a>` : ''; }).join('')}</div></div>`;
+      };
+
+      function viewArtisans() {
+        if (ensureFarmCats()) save();
+        const q0 = `${K.key}_aq`, t0 = `${K.key}_at`;
+        ui[q0] ??= ''; ui[t0] ??= '';
+        const trades = [...new Set([...TRADES, ...arts().map((a) => a.trade).filter(Boolean)])];
+        const html = `<p><a href="#/${K.key}-parties" class="small">← ${K.L.parties}</a></p><div class="toolbar">
+            <input class="search" type="search" placeholder="Nom, métier, téléphone…" data-filter="${q0}" value="${esc(ui[q0])}">
+            <select data-filter="${t0}">${opts([['', 'Tous les métiers'], ...trades.map((t) => [t, t])], ui[t0])}</select>
+          </div><div id="list"></div>`;
+        const list = () => {
+          if (!arts().length) return empty('tool', "Aucun artisan pour le moment. Ajoutez vos menuisiers, plombiers, maçons… ou indiquez l'artisan en saisissant une aide de rénovation.", `<button class="btn primary" data-action="${K.key}Artisan">${icon('plus')} Ajouter un artisan</button>`);
+          const q = norm(ui[q0]);
+          const rows = arts().filter((a) => (!ui[t0] || a.trade === ui[t0]) && (!q || norm(`${a.name} ${a.trade} ${a.phone} ${a.note}`).includes(q)))
+            .map((a) => ({ a, st: aStats(a.id) })).sort((x, y) => (y.st.last || '').localeCompare(x.st.last || '') || x.a.name.localeCompare(y.a.name, 'fr'));
+          if (!rows.length) return empty('eye', 'Aucun résultat.');
+          const foot = `<tfoot><tr>${td('', `${rows.length} artisan(s)`, 'td-main')}${td('', '')}${td('', '')}${td('Cette année', money(sum(rows, (x) => x.st.year)), 'num')}${td('Total', money(sum(rows, (x) => x.st.total)), 'num')}${td('', '')}</tr></tfoot>`;
+          return table(['Artisan', 'Téléphone', 'Travaux', 'Cette année#', 'Total payé#', ''], rows.map(({ a, st }) => `<tr class="clickable" data-action="go" data-href="#/${K.key}-artisan/${a.id}">
+            ${td('', `${esc(a.name)} ${a.trade ? `<span class="badge">${esc(a.trade)}</span>` : ''}${a.active === false ? ' <span class="badge bad">inactif</span>' : ''}`, 'td-main')}
+            ${td('Téléphone', a.phone ? `<a href="tel:${esc(a.phone)}">${esc(a.phone)}</a>` : '—')}
+            ${td('Travaux', st.count ? `${st.count} paiement(s) · ${st.houses} bénéficiaire(s)` : '—')}
+            ${td('Cette année', money(st.year), 'num')}
+            ${td('Total payé', `<b>${money(st.total)}</b>`, 'num')}
+            ${td('', btnI(`${K.key}ArtisanJob`, 'plus', 'Nouveaux travaux', `data-id="${a.id}"`) + btnI(`${K.key}Artisan`, 'edit', 'Modifier', `data-id="${a.id}"`), 'td-actions')}</tr>`), foot);
+        };
+        return { title: 'Artisans', html, list, actions: `<button class="btn primary" data-action="${K.key}Artisan">${icon('plus')}<span class="lbl">Artisan</span></button>` };
+      }
+
+      function viewArtisan(id) {
+        const a = aById(id);
+        if (!a) return { title: 'Artisan', html: empty('eye', 'Fiche introuvable.', `<a class="btn" href="#/${K.key}-artisans">Retour</a>`) };
+        const st = aStats(id), ex = aExps(id).sort((x, y) => (y.date || '').localeCompare(x.date || '') || (y.createdAt || 0) - (x.createdAt || 0));
+        const byP = new Map();
+        for (const e of ex.filter(fCounted)) { const k = e.partyId || ''; byP.set(k, (byP.get(k) || 0) + num(e.amount)); }
+        const html = `
+          <p><a href="#/${K.key}-artisans" class="small">← Artisans</a></p>
+          <div class="grid kpis">
+            <div class="card kpi accent"><div class="label">Total payé</div><div class="value">${money(st.total)}</div><div class="sub">${st.count} paiement(s)</div></div>
+            <div class="card kpi"><div class="label">Cette année</div><div class="value">${money(st.year)}</div><div class="sub">${today().slice(0, 4)}</div></div>
+            <div class="card kpi"><div class="label">Bénéficiaires</div><div class="value">${st.houses}</div><div class="sub">maisons / familles</div></div>
+            <div class="card kpi"><div class="label">Dernier travail</div><div class="value" style="font-size:20px">${st.last ? fmtDate(st.last) : '—'}</div><div class="sub">${esc(a.trade || 'métier non précisé')}</div></div>
+          </div>
+          <div class="actions-row" style="margin-bottom:14px">
+            <button class="btn primary" data-action="${K.key}ArtisanJob" data-id="${id}">${icon('plus')} Nouveaux travaux</button>
+            <button class="btn" data-action="${K.key}Artisan" data-id="${id}">${icon('edit')} Modifier la fiche</button>
+          </div>
+          <div class="grid-2">
+            <div class="card section"><h3>Fiche</h3>
+              <dl class="info-list">
+                <dt>Métier</dt><dd>${esc(a.trade || '—')}</dd>
+                <dt>Téléphone</dt><dd>${a.phone ? `<a href="tel:${esc(a.phone)}">${esc(a.phone)}</a>` : '—'}</dd>
+                ${a.note ? `<dt>Note</dt><dd>${esc(a.note)}</dd>` : ''}
+              </dl>
+            </div>
+            <div class="card section"><h3>Travaux par bénéficiaire</h3>
+              ${byP.size ? `<div class="list farm-list">${[...byP.entries()].sort((x, y) => y[1] - x[1]).map(([pid, v]) => { const pt = pById(pid); return pt ? `<a class="list-item" href="#/${K.key}-party/${pid}"><span><b>${esc(pt.name)}</b> <span class="muted small">${esc(pt.address || '')}</span></span><b>${money(v)}</b></a>` : `<div class="list-item"><span class="muted">(bénéficiaire non précisé)</span><b>${money(v)}</b></div>`; }).join('')}</div>` : '<p class="muted small">Aucun travail enregistré.</p>'}
+            </div>
+          </div>
+          <div class="card section"><h3>Historique des paiements</h3>
+            ${ex.length ? table(['Date · catégorie', 'Description', 'Statut', 'Montant#', ''], expRows(ex)) : '<p class="muted small">Aucun paiement enregistré.</p>'}
+          </div>`;
+        return { title: a.name, html, actions: `<button class="btn primary" data-action="${K.key}ArtisanJob" data-id="${id}">${icon('plus')}<span class="lbl">Travaux</span></button>` };
+      }
+
+      function artisanForm(id) {
+        const a = id ? aById(id) : null;
+        const d = a || { name: '', trade: '', phone: '', note: '', active: true };
+        const used = a && aExps(a.id).length;
+        const trades = [...new Set([...TRADES, ...arts().map((x) => x.trade).filter(Boolean)])];
+        openModal({
+          title: a ? `Modifier — ${a.name}` : 'Nouvel artisan',
+          body: `<div class="form-grid">
+            ${field('Nom *', inp('name', d.name, 'required autocomplete="off"'), 'full')}
+            ${field('Métier', inp('trade', d.trade, 'list="tradeList" autocomplete="off" placeholder="ex. Menuisier"') + `<datalist id="tradeList">${trades.map((t) => `<option value="${esc(t)}">`).join('')}</datalist>`)}
+            ${field('Téléphone', inp('phone', d.phone, 'type="tel"'))}
+            ${field('Note', inp('note', d.note, 'placeholder="ex. prix à la journée, quartier…"'), 'full')}
+            ${a ? `<label class="check"><input type="checkbox" name="active" ${d.active !== false ? 'checked' : ''}> Actif</label>` : ''}
+          </div>`,
+          footExtra: a ? `<button type="button" class="btn danger" data-action="${K.key}ArtisanDel" data-id="${a.id}" ${used ? 'disabled title="Cet artisan a des travaux : désactivez-le plutôt"' : ''}>${icon('trash')} Supprimer</button>` : '',
+          onSubmit(f) {
+            const name = f.name.trim();
+            if (!name) { toast('Le nom est obligatoire', 'bad'); return false; }
+            if (arts().some((x) => x.id !== id && norm(x.name) === norm(name))) { toast('Cet artisan existe déjà', 'bad'); return false; }
+            const rec = { name, trade: f.trade.trim(), phone: f.phone.trim(), note: f.note.trim(), active: a ? f.active === 'on' : true };
+            if (a) { Object.assign(a, rec); for (const e of aExps(a.id)) if (e.txId) syncFarmExpTx(e); } else arts().push({ id: `${K.key}a-${partyKey(name)}-${uid().slice(-4)}`, createdAt: Date.now(), ...rec });
+            commit(); toast('Artisan enregistré');
+          },
+        });
+      }
+      // Catégorie de rénovation proposée selon le métier
+      const catForTrade = (trade) => {
+        const root = db[K.cats_coll].find((c) => !c.parentId && c.name === PT.renovation?.root);
+        if (!root) return '';
+        const pair = CAT_FROM_TRADE.find(([re]) => re.test(trade || ''));
+        return (pair && fcKids(root.id).find((c) => pair[1].test(c.name)))?.id || root.id;
+      };
+
+      Object.assign(ROUTES, { [`${K.key}-artisans`]: viewArtisans, [`${K.key}-artisan`]: (id) => viewArtisan(id) });
+      Object.assign(ACTIONS, {
+        [`${K.key}Artisan`]: (d) => artisanForm(d.id),
+        [`${K.key}ArtisanJob`]: (d) => { const a = aById(d.id); if (!a) return; if (ensureFarmCats()) save(); farmExpForm(null, { artisanId: a.id, catId: catForTrade(a.trade) }); },
+        [`${K.key}ArtisanDel`]: (d) => {
+          const a = aById(d.id); if (!a || aExps(a.id).length) return;
+          if (!confirm(`Supprimer l'artisan « ${a.name} » ?`)) return;
+          db[K.artisanColl] = arts().filter((x) => x.id !== a.id); closeModal(); commit(); go(`#/${K.key}-artisans`);
+        },
+      });
+    }
   }
 }
 
@@ -811,7 +991,7 @@ makeRecoverSpace({
   key: 'zakat', name: 'Zakat', payer: 'TAIBA JAMIA', payerRole: 'association', who: "l'association", whoTo: "l'association",
   cats_coll: 'zakatCats', exps: 'zakatExpenses', reps: 'zakatReports', catPrefix: 'zc', numPrefix: 'ZKT',
   txPrefix: 'Zakat', refundLabel: 'Remboursement zakat', partyLabel: 'Bénéficiaire', notePh: 'ex. aide pour loyer, facture de matériaux, salaire de novembre…',
-  partyColl: 'zakatParties',
+  partyColl: 'zakatParties', artisanColl: 'zakatArtisans',
   partyTypes: [['needy', 'Nécessiteux / démuni', 'Nécessiteux et démunis'], ['renovation', 'Rénovation de maison', 'Rénovation de maison'], ['teacher', 'Enseignant du Coran', 'Enseignants du Coran'], ['other', 'Autre', '']],
   L: { parties: 'Bénéficiaires', exps: 'Dépenses de zakat', newExp: 'Nouvelle dépense de zakat', cats: 'Catégories de zakat', settings: 'Réglages de la zakat', nameField: "Nom de l'espace", printTitle: 'Relevé de zakat', object: 'remboursement de la zakat avancée' },
   cats: [
