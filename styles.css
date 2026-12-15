@@ -661,3 +661,7 @@ tr.rejected td.td-actions { text-decoration: none; opacity: 1; }
 .p-art{display:contents}
 .p-art[hidden]{display:none}
 a.art-show{grid-column:1/-1}
+.p-job[hidden]{display:none}
+.job-prog{display:block;height:6px;background:var(--surface-2);border-radius:99px;overflow:hidden;margin-top:5px;max-width:260px}
+.job-prog i{display:block;height:100%;background:var(--primary);border-radius:99px}
+.job-item{align-items:center}

@@ -358,7 +358,7 @@ function makeRecoverSpace(K) {
     if (ensureFarmCats()) save();
     const e = id ? byId(db[K.exps], id) : null;
     const r = e && fRep(e), locked = repLocked(r);
-    const d = e || { date: today(), amount: preset.amount || '', catId: preset.catId || ui[`${K.key}_lastCat`] || '', supplier: preset.party || '', artisanId: preset.artisanId || '', note: '', walletId: ui[`${K.key}_lastWallet`] ?? '' };
+    const d = e || { date: today(), amount: preset.amount || '', catId: preset.catId || ui[`${K.key}_lastCat`] || '', supplier: preset.party || '', artisanId: preset.artisanId || '', jobId: preset.jobId || '', note: '', walletId: ui[`${K.key}_lastWallet`] ?? '' };
     const suppliers = [...new Set([...(K.partyColl ? db[K.partyColl].filter((x) => x.active !== false).map((x) => x.name) : []), ...db[K.exps].map((x) => x.supplier)].filter(Boolean))].sort((a, b) => a.localeCompare(b, 'fr'));
     openModal({
       title: e ? (locked ? 'Dépense (relevé envoyé)' : 'Modifier la dépense') : K.L.newExp,
@@ -375,12 +375,13 @@ function makeRecoverSpace(K) {
       </div></fieldset>
       ${r && !locked ? `<p class="hint">Dans le relevé brouillon ${esc(r.number)}.</p>` : ''}`,
       footExtra: e && !locked ? `<button type="button" class="btn danger" data-action="${K.key}ExpDel" data-id="${e.id}">${icon('trash')} Supprimer</button>` : '',
-      onMount(form) { if (!locked) bindCatPicker(form); bindArtField(form); },
+      onMount(form) { if (!locked) bindCatPicker(form); bindArtField(form); bindJobSelect(form); },
       onSubmit(f) {
         const amount = round2(num(f.amount));
         if (amount <= 0) { toast('Montant invalide', 'bad'); return false; }
         if (!f.catId) { toast('Choisissez une catégorie', 'bad'); return false; }
         const rec = { date: f.date || today(), amount, catId: f.catId, supplier: f.supplier.trim(), note: f.note.trim(), walletId: f.walletId || '' };
+        if (K.artisanColl && !applyJob(rec, f, e)) return false;
         if (K.partyColl && rec.supplier && !checkPartyType(rec.supplier, rec.catId)) return false;
         if (K.partyColl) {
           const before = db[K.partyColl].length, pt = rec.supplier ? partyFor(rec.supplier, rec.catId) : null;
@@ -627,6 +628,11 @@ function makeRecoverSpace(K) {
   function bindArtField() {}
   function artisanFor() { return null; }
   function artPrintSummary() { return ''; }
+  function applyJob() { return true; }
+  function bindJobSelect() {}
+  function jobsCard() { return ''; }
+  function artRest() { return 0; }
+  function jobLabel() { return ''; }
   function partyFor() { return null; }
   function findParty() { return null; }
   function checkPartyType() { return true; }
@@ -761,6 +767,7 @@ function makeRecoverSpace(K) {
           <div class="card section"><h3>Aides par catégorie</h3>${catTree(ex.filter(fCounted))}</div>
         </div>
         ${partyArtisansCard(ex)}
+        ${K.jobColl && (db[K.jobColl].some((j) => j.partyId === id) || ptHas(pt, 'renovation')) ? jobsCard((j) => j.partyId === id, { partyId: id }) : ''}
         <div class="card section"><h3>Historique des aides</h3>
           ${ex.length ? table(['Date · catégorie', 'Description', 'Statut', 'Montant#', ''], expRows(ex)) : '<p class="muted small">Aucune aide enregistrée.</p>'}
         </div>`;
@@ -833,7 +840,7 @@ function makeRecoverSpace(K) {
         return { total: sum(ex, (e) => num(e.amount)), year: sum(ex.filter((e) => e.date.startsWith(y)), (e) => num(e.amount)), count: ex.length, last: ex.reduce((m, e) => (e.date > m ? e.date : m), ''), houses: new Set(ex.map((e) => e.partyId).filter(Boolean)).size };
       };
       artName = (e, withTrade) => { const a = e?.artisanId ? aById(e.artisanId) : null; return a ? `${a.name}${withTrade && a.trade ? ` (${a.trade})` : ''}` : ''; };
-      artTag = (e) => { const a = e?.artisanId ? aById(e.artisanId) : null; return a ? `<span class="badge art-tag" title="Artisan">${icon('tool')} ${esc(a.name)}${a.trade ? ` · ${esc(a.trade)}` : ''}</span> ` : ''; };
+      artTag = (e) => { const a = e?.artisanId ? aById(e.artisanId) : null; return a ? `<span class="badge art-tag" title="Artisan">${icon('tool')} ${esc(a.name)}${a.trade ? ` · ${esc(a.trade)}` : ''}${jobLabel(e) ? ` · ${esc(jobLabel(e))}` : ''}</span> ` : ''; };
       artisanFor = (name, catId) => {
         let a = arts().find((x) => norm(x.name) === norm(name));
         if (!a) { a = { id: `${K.key}a-${partyKey(name)}-${uid().slice(-4)}`, createdAt: Date.now(), name: name.trim(), trade: tradeFromCat(catId), phone: '', note: '', active: true }; arts().push(a); }
@@ -842,7 +849,7 @@ function makeRecoverSpace(K) {
       artFieldHtml = (d) => {
         const names = arts().filter((x) => x.active !== false).sort(byName);
         const cur = d.artisanId ? aById(d.artisanId)?.name || '' : '';
-        return `<div class="p-art full" ${cur || isRenoCat(d.catId) ? '' : 'hidden'}>${field('Artisan qui a fait les travaux', inp('artisan', cur, 'list="artList" autocomplete="off" placeholder="ex. menuisier, plombier… (facultatif)"') + `<datalist id="artList">${names.map((a) => `<option value="${esc(a.name)}">${esc(a.trade || '')}</option>`).join('')}</datalist>`)}</div>`;
+        return `<div class="p-art full" ${cur || isRenoCat(d.catId) ? '' : 'hidden'}>${field('Artisan qui a fait les travaux', inp('artisan', cur, 'list="artList" autocomplete="off" placeholder="ex. menuisier, plombier… (facultatif)"') + `<datalist id="artList">${names.map((a) => `<option value="${esc(a.name)}">${esc(a.trade || '')}</option>`).join('')}</datalist>`)}${K.jobColl ? `<label class="field p-job" hidden><span>Chantier</span><select name="jobId" data-val="${esc(d.jobId || '')}"></select></label>` : ''}</div>`;
       };
       bindArtField = (form) => {
         const box = $('.p-art', form); if (!box) return;
@@ -885,12 +892,14 @@ function makeRecoverSpace(K) {
           const rows = arts().filter((a) => (!ui[t0] || a.trade === ui[t0]) && (!q || norm(`${a.name} ${a.trade} ${a.phone} ${a.note}`).includes(q)))
             .map((a) => ({ a, st: aStats(a.id) })).sort((x, y) => (y.st.last || '').localeCompare(x.st.last || '') || x.a.name.localeCompare(y.a.name, 'fr'));
           if (!rows.length) return empty('eye', 'Aucun résultat.');
-          const foot = `<tfoot><tr>${td('', `${rows.length} artisan(s)`, 'td-main')}${td('', '')}${td('', '')}${td('Cette année', money(sum(rows, (x) => x.st.year)), 'num')}${td('Total', money(sum(rows, (x) => x.st.total)), 'num')}${td('', '')}</tr></tfoot>`;
-          return table(['Artisan', 'Téléphone', 'Travaux', 'Cette année#', 'Total payé#', ''], rows.map(({ a, st }) => `<tr class="clickable" data-action="go" data-href="#/${K.key}-artisan/${a.id}">
+          const foot = `<tfoot><tr>${td('', `${rows.length} artisan(s)`, 'td-main')}${td('', '')}${td('', '')}${td('Reste à payer', money(sum(rows, (x) => artRest(x.a.id))), 'num')}${td('Total', money(sum(rows, (x) => x.st.total)), 'num')}${td('', '')}</tr></tfoot>`;
+          const openJobs = db[K.jobColl].filter((j) => j.status !== 'done' || jRest(j) > EPS);
+          const top = openJobs.length ? jobsCard((j) => j.status !== 'done' || jRest(j) > EPS) : '';
+          return top + table(['Artisan', 'Téléphone', 'Travaux', 'Reste à payer#', 'Total payé#', ''], rows.map(({ a, st }) => `<tr class="clickable" data-action="go" data-href="#/${K.key}-artisan/${a.id}">
             ${td('', `${esc(a.name)} ${a.trade ? `<span class="badge">${esc(a.trade)}</span>` : ''}${a.active === false ? ' <span class="badge bad">inactif</span>' : ''}`, 'td-main')}
             ${td('Téléphone', a.phone ? `<a href="tel:${esc(a.phone)}">${esc(a.phone)}</a>` : '—')}
             ${td('Travaux', st.count ? `${st.count} paiement(s) · ${st.houses} bénéficiaire(s)` : '—')}
-            ${td('Cette année', money(st.year), 'num')}
+            ${td('Reste à payer', artRest(a.id) > EPS ? `<b class="neg">${money(artRest(a.id))}</b>` : money(0), 'num')}
             ${td('Total payé', `<b>${money(st.total)}</b>`, 'num')}
             ${td('', btnI(`${K.key}ArtisanJob`, 'plus', 'Nouveaux travaux', `data-id="${a.id}"`) + btnI(`${K.key}Artisan`, 'edit', 'Modifier', `data-id="${a.id}"`), 'td-actions')}</tr>`), foot);
         };
@@ -908,11 +917,12 @@ function makeRecoverSpace(K) {
           <div class="grid kpis">
             <div class="card kpi accent"><div class="label">Total payé</div><div class="value">${money(st.total)}</div><div class="sub">${st.count} paiement(s)</div></div>
             <div class="card kpi"><div class="label">Cette année</div><div class="value">${money(st.year)}</div><div class="sub">${today().slice(0, 4)}</div></div>
-            <div class="card kpi"><div class="label">Bénéficiaires</div><div class="value">${st.houses}</div><div class="sub">maisons / familles</div></div>
+            <div class="card kpi"><div class="label">Reste à payer</div><div class="value ${artRest(id) > EPS ? 'neg' : ''}">${money(artRest(id))}</div><div class="sub">${st.houses} bénéficiaire(s)</div></div>
             <div class="card kpi"><div class="label">Dernier travail</div><div class="value" style="font-size:20px">${st.last ? fmtDate(st.last) : '—'}</div><div class="sub">${esc(a.trade || 'métier non précisé')}</div></div>
           </div>
           <div class="actions-row" style="margin-bottom:14px">
-            <button class="btn primary" data-action="${K.key}ArtisanJob" data-id="${id}">${icon('plus')} Nouveaux travaux</button>
+            <button class="btn primary" data-action="${K.key}Job" data-artisan="${id}">${icon('plus')} Nouveau chantier</button>
+            <button class="btn" data-action="${K.key}ArtisanJob" data-id="${id}">${icon('pay')} Paiement hors chantier</button>
             <button class="btn" data-action="${K.key}Artisan" data-id="${id}">${icon('edit')} Modifier la fiche</button>
           </div>
           <div class="grid-2">
@@ -927,6 +937,7 @@ function makeRecoverSpace(K) {
               ${byP.size ? `<div class="list farm-list">${[...byP.entries()].sort((x, y) => y[1] - x[1]).map(([pid, v]) => { const pt = pById(pid); return pt ? `<a class="list-item" href="#/${K.key}-party/${pid}"><span><b>${esc(pt.name)}</b> <span class="muted small">${esc(pt.address || '')}</span></span><b>${money(v)}</b></a>` : `<div class="list-item"><span class="muted">(bénéficiaire non précisé)</span><b>${money(v)}</b></div>`; }).join('')}</div>` : '<p class="muted small">Aucun travail enregistré.</p>'}
             </div>
           </div>
+          ${jobsCard((j) => j.artisanId === id, { artisanId: id })}
           <div class="card section"><h3>Historique des paiements</h3>
             ${ex.length ? table(['Date · catégorie', 'Description', 'Statut', 'Montant#', ''], expRows(ex)) : '<p class="muted small">Aucun paiement enregistré.</p>'}
           </div>`;
@@ -966,9 +977,171 @@ function makeRecoverSpace(K) {
         return (pair && fcKids(root.id).find((c) => pair[1].test(c.name)))?.id || root.id;
       };
 
-      Object.assign(ROUTES, { [`${K.key}-artisans`]: viewArtisans, [`${K.key}-artisan`]: (id) => viewArtisan(id) });
+      /* ------------------------------ Chantiers ------------------------------ */
+      // Un chantier = des travaux d'un artisan chez un bénéficiaire, avec un devis (prix convenu).
+      // Les paiements à l'artisan (avances, solde) sont des dépenses de zakat liées au chantier (jobId).
+      const jobs = () => db[K.jobColl];
+      const jById = (id) => byId(jobs(), id);
+      const jExps = (id) => db[K.exps].filter((e) => e.jobId === id);
+      const jPaid = (j, exceptId) => round2(sum(jExps(j.id).filter((e) => e.id !== exceptId), (e) => num(e.amount)));
+      const jRest = (j) => round2(num(j.quote) - jPaid(j));
+      const jTitle = (j) => j.title || 'Chantier';
+      function jStatus(j) {
+        if (j.status === 'done') return jRest(j) > EPS ? ['Terminé — reste à payer', 'warn'] : ['Terminé', 'ok'];
+        if (num(j.quote) > 0 && jRest(j) <= EPS) return ['En cours — payé', 'info'];
+        return ['En cours', 'info'];
+      }
+      const jProgress = (j) => { const q = num(j.quote); if (q <= 0) return ''; const pct = Math.min(100, Math.round((jPaid(j) / q) * 100)); return `<span class="job-prog" title="${pct} % payé"><i style="width:${pct}%"></i></span>`; };
+      const jobItem = (j) => {
+        const a = aById(j.artisanId), pt = pById(j.partyId), [l, c] = jStatus(j), rest = jRest(j);
+        return `<a class="list-item job-item" href="#/${K.key}-job/${j.id}"><span><b>${esc(jTitle(j))}</b> <span class="badge ${c}">${l}</span><br><span class="muted small">${esc([a?.name, pt?.name].filter(Boolean).join(' chez '))} · devis ${money(j.quote || 0)} · payé ${money(jPaid(j))}</span>${jProgress(j)}</span>
+          <span style="text-align:right"><span class="muted small">reste</span><br><b class="${rest > EPS ? 'neg' : rest < -EPS ? 'warn' : 'pos'}">${money(rest)}</b></span></a>`;
+      };
+      const sortJobs = (list) => [...list].sort((x, y) => (x.status === 'done') - (y.status === 'done') || (y.start || '').localeCompare(x.start || ''));
+      jobsCard = (flt, preset = {}) => {
+        const list = sortJobs(jobs().filter(flt));
+        const open = list.filter((j) => j.status !== 'done');
+        return `<div class="card section"><div class="section-head"><h3>Chantiers${open.length ? ` en cours (${open.length})` : ''}</h3>
+          <button class="btn sm" data-action="${K.key}Job" ${preset.artisanId ? `data-artisan="${preset.artisanId}"` : ''} ${preset.partyId ? `data-party="${preset.partyId}"` : ''}>${icon('plus')} Nouveau chantier</button></div>
+          ${list.length ? `<div class="list farm-list">${list.map(jobItem).join('')}</div>${open.length ? `<p class="small" style="margin:8px 0 0">Reste à payer sur les chantiers : <b class="neg">${money(sum(list, (j) => Math.max(0, jRest(j))))}</b></p>` : ''}` : '<p class="muted small">Aucun chantier. Créez-en un pour suivre le devis, les avances et le reste à payer.</p>'}</div>`;
+      };
+      artRest = (artisanId) => round2(sum(jobs().filter((j) => j.artisanId === artisanId), (j) => Math.max(0, jRest(j))));
+      jobLabel = (e) => { const j = e?.jobId ? jById(e.jobId) : null; return j ? jTitle(j) : ''; };
+
+      // Contrôles à l'enregistrement d'un paiement lié à un chantier
+      applyJob = (rec, f, e) => {
+        const j = f.jobId ? jById(f.jobId) : null;
+        rec.jobId = j?.id || '';
+        if (!j) return true;
+        const pt = pById(j.partyId), a = aById(j.artisanId);
+        if (pt && !rec.supplier) rec.supplier = pt.name;
+        if (pt && norm(rec.supplier) !== norm(pt.name)) { toast(`Ce chantier est chez ${pt.name} : corrigez le bénéficiaire ou le chantier`, 'bad'); return false; }
+        if (a) f.artisan = a.name;
+        const rest = round2(num(j.quote) - jPaid(j, e?.id));
+        if (num(j.quote) > 0 && rec.amount > rest + EPS && !confirm(`Ce paiement dépasse le reste du devis (${moneyTxt(Math.max(0, rest))}). Continuer ?`)) return false;
+        if (num(j.quote) > 0 && Math.abs(rec.amount - rest) <= EPS) setTimeout(() => toast(`Chantier « ${jTitle(j)} » entièrement payé`), 2400);
+        return true;
+      };
+      // Liste des chantiers proposés dans le formulaire de dépense
+      bindJobSelect = (form) => {
+        const s = form.elements.jobId; if (!s) return;
+        const wrap = s.closest('.field');
+        const fill = () => {
+          const a = arts().find((x) => norm(x.name) === norm(form.elements.artisan.value || ''));
+          const pt = findParty(form.elements.supplier.value || '');
+          const cur = s.value || s.dataset.val || '';
+          const list = a ? sortJobs(jobs().filter((j) => j.artisanId === a.id && (j.status !== 'done' || jRest(j) > EPS || j.id === cur) && (!pt || j.partyId === pt.id || j.id === cur))) : [];
+          s.innerHTML = opts([['', '— Aucun (paiement hors chantier) —'], ...list.map((j) => [j.id, `${jTitle(j)} — ${pById(j.partyId)?.name || '?'} (reste ${moneyTxt(jRest(j))})`])], list.some((j) => j.id === cur) ? cur : '');
+          wrap.hidden = !list.length;
+        };
+        s.addEventListener('change', () => {
+          s.dataset.val = s.value;
+          const j = jById(s.value); if (!j) return;
+          const pt = pById(j.partyId);
+          if (pt && !form.elements.supplier.value.trim()) form.elements.supplier.value = pt.name;
+          if (!form.elements.amount.value && jRest(j) > EPS) form.elements.amount.value = jRest(j);
+        });
+        form.elements.artisan.addEventListener('input', fill);
+        form.elements.supplier.addEventListener('input', fill);
+        fill();
+      };
+
+      function viewJob(id) {
+        const j = jById(id);
+        if (!j) return { title: 'Chantier', html: empty('eye', 'Chantier introuvable.', `<a class="btn" href="#/${K.key}-artisans">Retour</a>`) };
+        const a = aById(j.artisanId), pt = pById(j.partyId), [l, c] = jStatus(j), rest = jRest(j);
+        const ex = jExps(id).sort((x, y) => (y.date || '').localeCompare(x.date || '') || (y.createdAt || 0) - (x.createdAt || 0));
+        const html = `
+          <p>${a ? `<a href="#/${K.key}-artisan/${a.id}" class="small">← ${esc(a.name)}</a>` : `<a href="#/${K.key}-artisans" class="small">← Artisans</a>`}${pt ? ` · <a href="#/${K.key}-party/${pt.id}" class="small">${esc(pt.name)}</a>` : ''}</p>
+          <div class="grid kpis">
+            <div class="card kpi"><div class="label">Devis</div><div class="value">${money(j.quote || 0)}</div><div class="sub">prix convenu</div></div>
+            <div class="card kpi"><div class="label">Déjà payé</div><div class="value pos">${money(jPaid(j))}</div><div class="sub">${ex.length} paiement(s)</div></div>
+            <div class="card kpi"><div class="label">${rest < -EPS ? 'Dépassement' : 'Reste à payer'}</div><div class="value ${rest > EPS ? 'neg' : ''}">${money(Math.abs(rest))}</div><div class="sub">${jProgress(j) || '—'}</div></div>
+            <div class="card kpi"><div class="label">Statut</div><div class="value" style="font-size:18px"><span class="badge ${c}">${l}</span></div><div class="sub">${j.start ? `début ${fmtDate(j.start)}` : ''}${j.end ? ` · fin ${fmtDate(j.end)}` : ''}</div></div>
+          </div>
+          <div class="actions-row" style="margin-bottom:14px">
+            <button class="btn primary" data-action="${K.key}JobPay" data-id="${id}">${icon('pay')} Payer l'artisan</button>
+            <button class="btn" data-action="${K.key}JobDone" data-id="${id}">${icon(j.status === 'done' ? 'undo' : 'check')} ${j.status === 'done' ? 'Rouvrir le chantier' : 'Marquer terminé'}</button>
+            <button class="btn" data-action="${K.key}Job" data-id="${id}">${icon('edit')} Modifier</button>
+          </div>
+          <div class="card section"><h3>Détail</h3>
+            <dl class="info-list">
+              <dt>Artisan</dt><dd>${a ? `<a href="#/${K.key}-artisan/${a.id}">${esc(a.name)}</a> ${a.trade ? `<span class="muted small">${esc(a.trade)}</span>` : ''}${a.phone ? ` · <a href="tel:${esc(a.phone)}">${esc(a.phone)}</a>` : ''}` : '—'}</dd>
+              <dt>${K.partyLabel}</dt><dd>${pt ? `<a href="#/${K.key}-party/${pt.id}">${esc(pt.name)}</a>${pt.address ? ` <span class="muted small">${esc(pt.address)}</span>` : ''}` : '—'}</dd>
+              <dt>Catégorie</dt><dd>${esc(fcPath(j.catId))}</dd>
+              ${j.note ? `<dt>Travaux / note</dt><dd>${esc(j.note)}</dd>` : ''}
+            </dl>
+          </div>
+          <div class="card section"><h3>Paiements à l'artisan</h3>
+            ${ex.length ? table(['Date · catégorie', 'Description', 'Statut', 'Montant#', ''], expRows(ex)) : `<p class="muted small">Aucun paiement pour le moment.</p>`}
+          </div>`;
+        return { title: jTitle(j), html, actions: `<button class="btn primary" data-action="${K.key}JobPay" data-id="${id}">${icon('pay')}<span class="lbl">Payer</span></button>` };
+      }
+
+      function jobForm(id, preset = {}) {
+        if (ensureFarmCats()) save();
+        const j = id ? jById(id) : null;
+        const pa = j ? null : aById(preset.artisanId), pp = j ? null : pById(preset.partyId);
+        const d = j || { artisanId: pa?.id || '', partyId: pp?.id || '', title: '', catId: catForTrade(pa?.trade), quote: '', start: today(), end: '', status: 'open', note: '' };
+        const artOpts = arts().filter((x) => x.active !== false || x.id === d.artisanId).sort(byName).map((x) => [x.id, `${x.name}${x.trade ? ` — ${x.trade}` : ''}`]);
+        if (!artOpts.length) { toast("Ajoutez d'abord un artisan", 'warn'); return artisanForm(); }
+        const pNames = parties().filter((x) => x.active !== false).map((x) => x.name).sort((x, y) => x.localeCompare(y, 'fr'));
+        const used = j && jExps(j.id).length;
+        openModal({
+          title: j ? `Modifier — ${jTitle(j)}` : 'Nouveau chantier',
+          body: `<div class="form-grid">
+            ${field('Travaux *', inp('title', d.title, 'required placeholder="ex. Réfection de la toiture, portes de la cuisine…"'), 'full')}
+            ${field('Artisan *', sel('artisanId', [['', '— Choisir —'], ...artOpts], d.artisanId))}
+            ${field(`${K.partyLabel} *`, inp('party', pById(d.partyId)?.name || '', 'list="jobPt" autocomplete="off" required') + `<datalist id="jobPt">${pNames.map((n) => `<option value="${esc(n)}">`).join('')}</datalist>`)}
+            ${catPickerHtml(d.catId)}
+            ${field('Devis (prix convenu)', numInp('quote', d.quote, 'min="0"'))}
+            ${field('Statut', sel('status', [['open', 'En cours'], ['done', 'Terminé']], d.status))}
+            ${field('Début', inp('start', d.start, 'type="date"'))}
+            ${field('Fin', inp('end', d.end, 'type="date"'))}
+            ${field('Détail des travaux / note', inp('note', d.note, 'placeholder="ex. matériaux fournis par l\'artisan, 2 fenêtres…"'), 'full')}
+          </div>`,
+          footExtra: j ? `<button type="button" class="btn danger" data-action="${K.key}JobDel" data-id="${j.id}" ${used ? 'disabled title="Ce chantier a des paiements : supprimez-les d\'abord"' : ''}>${icon('trash')} Supprimer</button>` : '',
+          onMount(form) {
+            bindCatPicker(form);
+            // Nouveau chantier : la catégorie suit le métier de l'artisan choisi
+            if (!j) form.elements.artisanId.addEventListener('change', () => { const c = catForTrade(aById(form.elements.artisanId.value)?.trade); if (!c) return; const ch = fcChain(c).map((x) => x.id); $$('.cat-pick select', form).forEach((x, i) => (x.dataset.val = ch[i] || '')); bindCatPicker(form); });
+          },
+          onSubmit(f) {
+            const title = f.title.trim(), pname = f.party.trim();
+            if (!title || !f.artisanId || !pname) { toast('Travaux, artisan et bénéficiaire sont obligatoires', 'bad'); return false; }
+            if (!f.catId) { toast('Choisissez une catégorie', 'bad'); return false; }
+            if (!checkPartyType(pname, f.catId)) return false;
+            const before = parties().length, pt = partyFor(pname, f.catId);
+            if (parties().length > before) setTimeout(() => toast(`Nouveau bénéficiaire ajouté : ${pt.name}`), 1200);
+            const rec = { title, artisanId: f.artisanId, partyId: pt.id, catId: f.catId, quote: num(f.quote) || '', start: f.start, end: f.status === 'done' ? f.end || today() : f.end, status: f.status, note: f.note.trim() };
+            let x = j;
+            if (x) {
+              Object.assign(x, rec);
+              // Les paiements suivent l'artisan et le bénéficiaire du chantier
+              for (const e of jExps(x.id)) { e.artisanId = x.artisanId; e.partyId = pt.id; e.supplier = pt.name; if (e.txId) syncFarmExpTx(e); }
+            } else { x = { id: uid(), createdAt: Date.now(), ...rec }; jobs().push(x); }
+            commit(); toast(j ? 'Chantier modifié' : 'Chantier créé');
+            if (!j) setTimeout(() => go(`#/${K.key}-job/${x.id}`), 0);
+          },
+        });
+      }
+
+      Object.assign(ROUTES, { [`${K.key}-artisans`]: viewArtisans, [`${K.key}-artisan`]: (id) => viewArtisan(id), [`${K.key}-job`]: (id) => viewJob(id) });
       Object.assign(ACTIONS, {
         [`${K.key}Artisan`]: (d) => artisanForm(d.id),
+        [`${K.key}Job`]: (d) => jobForm(d.id, { artisanId: d.artisan, partyId: d.party }),
+        [`${K.key}JobPay`]: (d) => { const j = jById(d.id); if (!j) return; const pt = pById(j.partyId); farmExpForm(null, { jobId: j.id, artisanId: j.artisanId, party: pt?.name || '', catId: j.catId, amount: jRest(j) > EPS ? jRest(j) : '' }); },
+        [`${K.key}JobDone`]: (d) => {
+          const j = jById(d.id); if (!j) return;
+          if (j.status !== 'done' && jRest(j) > EPS && !confirm(`Il reste ${moneyTxt(jRest(j))} à payer à l'artisan. Marquer le chantier terminé quand même ?`)) return;
+          j.status = j.status === 'done' ? 'open' : 'done'; j.end = j.status === 'done' ? j.end || today() : '';
+          commit(); toast(j.status === 'done' ? 'Chantier terminé' : 'Chantier rouvert');
+        },
+        [`${K.key}JobDel`]: (d) => {
+          const j = jById(d.id); if (!j || jExps(j.id).length) return;
+          if (!confirm(`Supprimer le chantier « ${jTitle(j)} » ?`)) return;
+          const aid = j.artisanId; db[K.jobColl] = jobs().filter((x) => x.id !== j.id); closeModal(); commit(); go(`#/${K.key}-artisan/${aid}`);
+        },
         [`${K.key}ArtisanJob`]: (d) => { const a = aById(d.id); if (!a) return; if (ensureFarmCats()) save(); farmExpForm(null, { artisanId: a.id, catId: catForTrade(a.trade) }); },
         [`${K.key}ArtisanDel`]: (d) => {
           const a = aById(d.id); if (!a || aExps(a.id).length) return;
@@ -991,7 +1164,7 @@ makeRecoverSpace({
   key: 'zakat', name: 'Zakat', payer: 'TAIBA JAMIA', payerRole: 'association', who: "l'association", whoTo: "l'association",
   cats_coll: 'zakatCats', exps: 'zakatExpenses', reps: 'zakatReports', catPrefix: 'zc', numPrefix: 'ZKT',
   txPrefix: 'Zakat', refundLabel: 'Remboursement zakat', partyLabel: 'Bénéficiaire', notePh: 'ex. aide pour loyer, facture de matériaux, salaire de novembre…',
-  partyColl: 'zakatParties', artisanColl: 'zakatArtisans',
+  partyColl: 'zakatParties', artisanColl: 'zakatArtisans', jobColl: 'zakatJobs',
   partyTypes: [['needy', 'Nécessiteux / démuni', 'Nécessiteux et démunis'], ['renovation', 'Rénovation de maison', 'Rénovation de maison'], ['teacher', 'Enseignant du Coran', 'Enseignants du Coran'], ['other', 'Autre', '']],
   L: { parties: 'Bénéficiaires', exps: 'Dépenses de zakat', newExp: 'Nouvelle dépense de zakat', cats: 'Catégories de zakat', settings: 'Réglages de la zakat', nameField: "Nom de l'espace", printTitle: 'Relevé de zakat', object: 'remboursement de la zakat avancée' },
   cats: [
