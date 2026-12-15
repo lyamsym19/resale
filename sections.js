@@ -9,6 +9,7 @@ ICONS.briefcase = 'M3 7h18v13H3zM8 7V5a2 2 0 012-2h4a2 2 0 012 2v2M3 13h18';
 ICONS.leaf = 'M5 21c0-9 5-15 16-16-1 11-7 16-16 16zM5 21l8-8';
 ICONS.file = 'M14 3H6v18h12V7zM14 3v4h4M9 12h6M9 16h6';
 ICONS.share = 'M18 8a3 3 0 100-6 3 3 0 000 6zM6 15a3 3 0 100-6 3 3 0 000 6zM18 22a3 3 0 100-6 3 3 0 000 6zM8.6 13.5l6.8 4M15.4 6.5l-6.8 4';
+ICONS.heart = 'M12 21s-7-4.4-9.5-9A5.5 5.5 0 0112 6.5 5.5 5.5 0 0121.5 12C19 16.6 12 21 12 21z';
 ICONS.calendar = 'M3 5h18v16H3zM16 3v4M8 3v4M3 10h18';
 
 /* ------------------------------- Espaces ------------------------------- */
@@ -27,9 +28,14 @@ const SECTIONS = {
     nav: [['farm', 'Tableau de bord', 'home'], ['farm-exp', 'Dépenses', 'receipt'], ['farm-reports', 'Relevés & remboursements', 'file'], ['farm-cats', 'Catégories', 'layers'], ['settings', 'Paramètres', 'settings']],
     bottom: [['farm', 'Accueil', 'home'], ['farm-exp', 'Dépenses', 'receipt'], ['farm-reports', 'Relevés', 'file'], ['farm-cats', 'Catégories', 'layers']],
   },
+  zakat: {
+    name: 'Zakat', sub: 'Aides aux nécessiteux, rénovations, enseignants du Coran — remboursées par TAIBA JAMIA', icon: 'heart', home: 'zakat',
+    nav: [['zakat', 'Tableau de bord', 'home'], ['zakat-exp', 'Dépenses', 'receipt'], ['zakat-reports', 'Relevés & remboursements', 'file'], ['zakat-cats', 'Catégories', 'layers'], ['settings', 'Paramètres', 'settings']],
+    bottom: [['zakat', 'Accueil', 'home'], ['zakat-exp', 'Dépenses', 'receipt'], ['zakat-reports', 'Relevés', 'file'], ['zakat-cats', 'Catégories', 'layers']],
+  },
 };
 const SECTION_KEYS = Object.keys(SECTIONS);
-const routeSection = (r) => (r === 'home' || r === 'settings' || r === '' ? null : r.startsWith('staff') ? 'staff' : r.startsWith('farm') ? 'farm' : 'resale');
+const routeSection = (r) => (r === 'home' || r === 'settings' || r === '' ? null : SECTION_KEYS.find((k) => k !== 'resale' && (r === k || r.startsWith(`${k}-`))) || 'resale');
 // Droits : sans comptes tout est ouvert ; administrateur = tout ; sinon user.access (par défaut : ReSale seulement)
 const userCanUser = (u, sec) => !u || u.role === 'admin' || (u.access ? !!u.access[sec] : sec === 'resale');
 const userCan = (sec) => typeof usersOn !== 'function' || !usersOn() || userCanUser(currentUser, sec);
@@ -75,13 +81,12 @@ function viewHome() {
   const stats = {
     resale: () => { const m = today().slice(0, 7), ventes = db.sales.filter((d) => d.date.startsWith(m)); return `${ventes.length} vente(s) ce mois · ${money(sum(ventes, docTotal))}`; },
     staff: () => { const e = db.employees.filter((x) => x.active !== false); return `${e.length} employé(s) · reste à payer ${money(sum(e, (x) => Math.max(0, empBalance(x.id).due)))}`; },
-    farm: () => (typeof farmHomeStat === 'function' ? farmHomeStat() : ''),
   };
   const html = `
     <p class="muted" style="margin-top:0">Bonjour${typeof currentUser !== 'undefined' && currentUser ? ` <b>${esc(currentUser.name || currentUser.username)}</b>` : ''} ! Choisissez un espace.</p>
     <div class="spaces">${list.map((k) => { const S = SECTIONS[k]; return `<a class="card space" href="#/${S.home}">
       <span class="space-ic">${icon(S.icon)}</span>
-      <span class="space-txt"><b>${S.name}</b><span class="muted small">${S.sub}</span><span class="small">${stats[k]()}</span></span>
+      <span class="space-txt"><b>${S.name}</b><span class="muted small">${S.sub}</span><span class="small">${(stats[k] || S.stat || (() => ''))()}</span></span>
       <span class="space-go">${icon('back')}</span></a>`; }).join('')}</div>
     ${!list.length ? empty('lock', "Ce compte n'a accès à aucun espace. Demandez à un administrateur.") : ''}`;
   return { title: 'Espaces', html };

@@ -651,3 +651,4 @@ tr.rejected td.td-actions { text-decoration: none; opacity: 1; }
 @media print { #print .farm-print tr.lv0 td { font-weight: 700; border-top: 1px solid #999; } #print .farm-print h3 { font-size: 13pt; margin: 0; } #print .farm-print .p-totals { width: 360px; } }
 .farm-list .list-item { color: inherit; text-decoration: none; } .farm-list .list-item > span:first-child { flex: 1; min-width: 0; }
 .cat-pick .field[hidden] { display: none; }
+.sec-pick { flex-wrap: wrap; } .sec-pick button { flex: 1 1 40%; }

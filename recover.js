@@ -1,0 +1,625 @@
+/* ReSale — espaces « dépenses à récupérer » : Ferme et Zakat
+   - Dépenses classées en catégories › sous-catégories › sous-sous-catégories (3 niveaux).
+   - Les dépenses sont regroupées dans des « relevés » envoyés à celui qui rembourse
+     (Ferme : caissier de l'entreprise IBN AOUF ; Zakat : l'association TAIBA JAMIA),
+     qui les vérifie puis rembourse. Suivi : brouillon → envoyé → vérifié → remboursé (partiellement ou totalement).
+   - Une dépense peut être payée « hors trésorerie » (argent personnel) ou depuis un portefeuille ;
+     un remboursement peut être encaissé dans un portefeuille. */
+
+function makeRecoverSpace(K) {
+  const FARM_MAX_DEPTH = 3;
+  const farmPayer = () => db.settings[`${K.key}Payer`] || K.payer;
+  const farmName = () => db.settings[`${K.key}Name`] || K.name;
+
+  /* ------------------------------ Catégories ------------------------------ */
+  const FARM_DEFAULT_CATS = [
+    ['Alimentation animaux', [['Aliment bétail', ['Orge', 'Son', 'Foin / paille', 'Concentré']], ['Aliment volaille', []], ['Eau & abreuvement', []]]],
+    ['Santé animale', [['Vétérinaire', ['Visites', 'Médicaments', 'Vaccins']], ['Hygiène & désinfection', []]]],
+    ['Main-d\'œuvre', [['Ouvriers journaliers', []], ['Gardien', []], ['Repas ouvriers', []]]],
+    ['Cultures', [['Semences & plants', []], ['Engrais', []], ['Traitements', []], ['Irrigation', []]]],
+    ['Énergie & carburant', [['Gasoil', []], ['Électricité', []], ['Gaz', []]]],
+    ['Matériel & entretien', [['Réparations', ['Tracteur', 'Pompe', 'Bâtiments']], ['Pièces de rechange', []], ['Outillage', []]]],
+    ['Transport', [['Location camion', []], ['Frais de route', []]]],
+    ['Achats d\'animaux', [['Bovins', []], ['Ovins', []], ['Volailles', []]]],
+    ['Divers', []],
+  ];
+  const DEFAULT_CATS = K.cats || FARM_DEFAULT_CATS;
+  // Identifiants fixes : deux appareils qui créent les catégories par défaut créent les mêmes (pas de doublons à la synchro)
+  const slugId = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  function ensureFarmCats() {
+    if (db[K.cats_coll].length) return false;
+    const add = (name, parentId, kids) => {
+      const id = `${K.catPrefix}-${parentId ? `${parentId.slice(K.catPrefix.length + 1)}--` : ''}${slugId(name)}`;
+      db[K.cats_coll].push({ id, name, parentId: parentId || '', createdAt: Date.now() });
+      for (const k of kids) Array.isArray(k) ? add(k[0], id, k[1]) : add(k, id, []);
+    };
+    for (const [n, kids] of DEFAULT_CATS) add(n, '', kids);
+    return true;
+  }
+  const fcById = (id) => byId(db[K.cats_coll], id);
+  const fcKids = (id) => db[K.cats_coll].filter((c) => (c.parentId || '') === (id || '')).sort(byName);
+  const fcDepth = (id) => { let d = 0, c = fcById(id); while (c) { d++; c = c.parentId ? fcById(c.parentId) : null; } return d; };
+  const fcChain = (id) => { const out = []; let c = fcById(id); while (c) { out.unshift(c); c = c.parentId ? fcById(c.parentId) : null; } return out; };
+  const fcPath = (id) => fcChain(id).map((c) => c.name).join(' › ') || '(sans catégorie)';
+  const fcRoot = (id) => fcChain(id)[0]?.id || '';
+  function fcSubtree(id) { const s = new Set([id]); let grew = true; while (grew) { grew = false; for (const c of db[K.cats_coll]) if (s.has(c.parentId) && !s.has(c.id)) { s.add(c.id); grew = true; } } return s; }
+  const fcHeight = (id) => { const k = fcKids(id); return 1 + (k.length ? Math.max(...k.map((x) => fcHeight(x.id))) : 0); };
+  function fcOptions(withAll = true) {
+    const out = withAll ? [['', 'Toutes les catégories']] : [];
+    const walk = (pid, lvl) => fcKids(pid).forEach((c) => { out.push([c.id, `${'   '.repeat(lvl)}${lvl ? '└ ' : ''}${c.name}`]); walk(c.id, lvl + 1); });
+    walk('', 0);
+    return out;
+  }
+
+  /* ------------------------------ Calculs ------------------------------ */
+  const fRep = (e) => (e.reportId ? byId(db[K.reps], e.reportId) : null);
+  const fCounted = (e) => !e.rejected;
+  const repExpenses = (r) => db[K.exps].filter((e) => e.reportId === r.id).sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.createdAt || 0) - (b.createdAt || 0));
+  const repTotal = (r) => round2(sum(repExpenses(r).filter(fCounted), (e) => num(e.amount)));
+  const repPaid = (r) => round2(sum(r.payments || [], (p) => num(p.amount)));
+  const repRest = (r) => round2(repTotal(r) - repPaid(r));
+  function repStatus(r) {
+    const t = repTotal(r), p = repPaid(r);
+    if (t > EPS && p >= t - EPS) return ['Remboursé', 'ok', 'paid'];
+    if (p > EPS) return ['Partiellement remboursé', 'warn', 'partial'];
+    if (r.status === 'verified') return ['Vérifié — en attente de paiement', 'info', 'verified'];
+    if (r.status === 'sent') return [`Envoyé à ${K.whoTo}`, 'info', 'sent'];
+    return ['Brouillon', '', 'draft'];
+  }
+  const repLocked = (r) => r && (r.status !== 'draft' || (r.payments || []).length > 0);
+  const freeExpenses = () => db[K.exps].filter((e) => !e.reportId);
+  function expState(e) {
+    const r = fRep(e);
+    if (!r) return ['Non déclarée', 'warn', 'free'];
+    if (e.rejected) return ['Refusée', 'bad', 'rejected'];
+    const st = repStatus(r);
+    return st[2] === 'paid' ? ['Remboursée', 'ok', 'paid'] : [`Relevé ${r.number}`, 'info', 'pending'];
+  }
+  const farmPending = () => round2(sum(freeExpenses(), (e) => num(e.amount)) + sum(db[K.reps], (r) => Math.max(0, repRest(r))));
+  function farmHomeStat() {
+    const m = today().slice(0, 7);
+    return `${money(sum(db[K.exps].filter((e) => e.date.startsWith(m)), (e) => num(e.amount)))} ce mois · à récupérer ${money(farmPending())}`;
+  }
+  function nextReportNumber() {
+    const y = today().slice(0, 4);
+    const n = Math.max(0, ...db[K.reps].map((r) => (r.number || '').match(new RegExp(`^${K.numPrefix}-${y}-(\\d+)$`))).filter(Boolean).map((m) => +m[1]));
+    return `${K.numPrefix}-${y}-${String(n + 1).padStart(3, '0')}`;
+  }
+  // Totaux par catégorie (arbre) pour une liste de dépenses
+  function catTotals(list) {
+    const t = {};
+    for (const e of list) for (const c of fcChain(e.catId)) t[c.id] = (t[c.id] || 0) + num(e.amount);
+    const none = sum(list.filter((e) => !fcById(e.catId)), (e) => num(e.amount));
+    return { t, none };
+  }
+  const walletName = (id) => byId(db.wallets, id)?.name || '';
+
+  /* ------------------------------ Trésorerie ------------------------------ */
+  function syncFarmExpTx(e) {
+    const old = e.txId ? byId(db.transactions, e.txId) : null;
+    if (!e.walletId) { if (old) db.transactions = db.transactions.filter((t) => t.id !== old.id); e.txId = ''; return; }
+    // Pas de expCat : la dépense n'entre pas dans les dépenses du commerce
+    const rec = { date: e.date, type: 'out', walletId: e.walletId, amount: round2(num(e.amount)), [`${K.key}ExpId`]: e.id, expCat: '', expSub: '', category: `${K.txPrefix} › ${fcPath(e.catId)}`, note: [e.supplier, e.note].filter(Boolean).join(' — ') };
+    if (old) Object.assign(old, rec); else { addTx(rec); e.txId = db.transactions[db.transactions.length - 1].id; }
+  }
+  function syncFarmPayTx(r, p) {
+    const old = p.txId ? byId(db.transactions, p.txId) : null;
+    if (!p.walletId) { if (old) db.transactions = db.transactions.filter((t) => t.id !== old.id); p.txId = ''; return; }
+    const rec = { date: p.date, type: 'in', walletId: p.walletId, amount: round2(num(p.amount)), [`${K.key}ReportId`]: r.id, [`${K.key}PayId`]: p.id, category: `${K.refundLabel} (${r.payer || farmPayer()})`, note: `Relevé ${r.number}${p.note ? ` — ${p.note}` : ''}` };
+    if (old) Object.assign(old, rec); else { addTx(rec); p.txId = db.transactions[db.transactions.length - 1].id; }
+  }
+
+  /* ------------------------------ Vues ------------------------------ */
+  function farmQuick() {
+    return `<div class="quick quick-4">
+      <button class="btn primary" data-action="${K.key}Exp">${icon('plus')} Dépense</button>
+      <button class="btn" data-action="${K.key}ReportNew">${icon('file')} Nouveau relevé</button>
+      <button class="btn ok" data-action="${K.key}Pay">${icon('in')} Remboursement reçu</button>
+      <a class="btn" href="#/${K.key}-cats">${icon('layers')} Catégories</a>
+    </div>`;
+  }
+  function expRows(list, { showRep = true } = {}) {
+    return list.map((e) => {
+      const [lbl, cls] = expState(e);
+      return `<tr class="clickable ${e.rejected ? 'rejected' : ''}" data-action="${K.key}Exp" data-id="${e.id}">
+        ${td('', `${fmtDate(e.date)} · ${esc(fcPath(e.catId))}`, 'td-main')}
+        ${td('Description', `${e.supplier ? `<b>${esc(e.supplier)}</b> ` : ''}${esc(e.note || '')}${e.walletId ? ` <span class="muted small">· ${esc(walletName(e.walletId))}</span>` : ''}` || '—')}
+        ${showRep ? td('Statut', `<span class="badge ${cls}">${esc(lbl)}</span>`) : ''}
+        ${td('Montant', `<b>${money(e.amount)}</b>`, 'num')}
+        ${td('', btnI(`${K.key}Exp`, 'edit', 'Modifier', `data-id="${e.id}"`) + btnI(`${K.key}ExpDel`, 'trash', 'Supprimer', `data-id="${e.id}"`, 'danger'), 'td-actions')}</tr>`;
+    });
+  }
+  function catBars(list) {
+    const { t, none } = catTotals(list), total = sum(list, (e) => num(e.amount));
+    const roots = fcKids('').map((c) => [c, t[c.id] || 0]).filter((x) => x[1] > 0).sort((a, b) => b[1] - a[1]);
+    if (none > 0) roots.push([{ id: '', name: '(sans catégorie)' }, none]);
+    if (!roots.length) return '<p class="muted small">Aucune dépense sur la période.</p>';
+    return `<div class="cat-bars">${roots.map(([c, v]) => `<button type="button" class="cat-bar" data-action="${K.key}FilterCat" data-id="${c.id}" title="Voir le détail">
+      <span class="cb-name">${esc(c.name)}</span><span class="cb-val">${money(v)} <span class="muted small">${Math.round((v / total) * 100)} %</span></span>
+      <span class="cb-track"><span style="width:${Math.max(2, (v / roots[0][1]) * 100)}%"></span></span></button>`).join('')}</div>`;
+  }
+
+  function viewFarm() {
+    if (ensureFarmCats()) save();
+    const m = today().slice(0, 7), y = today().slice(0, 4);
+    ui[`${K.key}_period`] ??= 'month';
+    const month = db[K.exps].filter((e) => e.date.startsWith(m)), year = db[K.exps].filter((e) => e.date.startsWith(y));
+    const free = freeExpenses(), freeT = sum(free, (e) => num(e.amount));
+    const open = db[K.reps].filter((r) => repRest(r) > EPS).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+    const waiting = sum(open, (r) => repRest(r));
+    const paidY = sum(db[K.reps], (r) => sum((r.payments || []).filter((p) => (p.date || '').startsWith(y)), (p) => num(p.amount)));
+    const period = { month: [month, fmtMonth(m)], year: [year, `année ${y}`], all: [db[K.exps], 'depuis le début'] }[ui[`${K.key}_period`]];
+    const html = `
+      <div class="grid kpis">
+        <div class="card kpi accent"><div class="label">À récupérer</div><div class="value">${money(freeT + waiting)}</div><div class="sub">auprès de ${esc(farmPayer())}</div></div>
+        <div class="card kpi"><div class="label">Dépenses — ${fmtMonth(m)}</div><div class="value">${money(sum(month, (e) => num(e.amount)))}</div><div class="sub">${month.length} dépense(s) · année : ${money(sum(year, (e) => num(e.amount)))}</div></div>
+        <div class="card kpi"><div class="label">Pas encore déclarées</div><div class="value ${freeT > EPS ? 'neg' : ''}">${money(freeT)}</div><div class="sub">${free.length} dépense(s) hors relevé</div></div>
+        <div class="card kpi"><div class="label">Remboursé en ${y}</div><div class="value pos">${money(paidY)}</div><div class="sub">en attente : ${money(waiting)} (${open.length} relevé(s))</div></div>
+      </div>
+      ${free.length ? `<div class="banner warn">${icon('file')}<span>${free.length} dépense(s) (${money(freeT)}) ne sont dans aucun relevé.</span><button class="btn sm" data-action="${K.key}ReportNew">Préparer le relevé</button></div>` : ''}
+      ${farmQuick()}
+      <div class="grid-2">
+        <div class="card section"><div class="section-head"><h3>Par catégorie — ${period[1]}</h3>
+          <div class="seg sm">${[['month', 'Mois'], ['year', 'Année'], ['all', 'Tout']].map(([k, l]) => `<button type="button" data-action="${K.key}Period" data-p="${k}" class="${ui[`${K.key}_period`] === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+          ${catBars(period[0])}
+        </div>
+        <div class="card section"><div class="section-head"><h3>Relevés en attente de paiement</h3><a class="small" href="#/${K.key}-reports">Tous les relevés →</a></div>
+          ${open.length ? `<div class="list farm-list">${open.map((r) => { const [l, c] = repStatus(r); return `<a class="list-item" href="#/${K.key}-report/${r.id}"><span><b>${esc(r.number)}</b> <span class="badge ${c}">${l}</span><br><span class="muted small">${fmtDate(r.date)} · total ${money(repTotal(r))}</span></span><b class="neg">${money(repRest(r))}</b></a>`; }).join('')}</div>` : '<p class="muted small">Aucun relevé en attente.</p>'}
+        </div>
+      </div>
+      <div class="card section"><div class="section-head"><h3>Dernières dépenses</h3><a class="small" href="#/${K.key}-exp">Toutes les dépenses →</a></div>
+        ${db[K.exps].length ? table(['Date · catégorie', 'Description', 'Statut', 'Montant#', ''], expRows([...db[K.exps]].sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 8))) : empty('receipt', 'Aucune dépense pour le moment.', `<button class="btn primary" data-action="${K.key}Exp">${icon('plus')} Ajouter une dépense</button>`)}
+      </div>`;
+    return { title: farmName(), html, actions: `<button class="btn primary" data-action="${K.key}Exp">${icon('plus')}<span class="lbl">Dépense</span></button>` };
+  }
+
+  function viewFarmExpenses() {
+    if (ensureFarmCats()) save();
+    ui[`${K.key}_q`] ??= ''; ui[`${K.key}_m`] ??= ''; ui[`${K.key}_c`] ??= ''; ui[`${K.key}_s`] ??= '';
+    const html = `<div class="toolbar">
+        <input class="search" type="search" placeholder="${K.partyLabel}, description…" data-filter="${K.key}_q" value="${esc(ui[`${K.key}_q`])}">
+        <select data-filter="${K.key}_c">${opts(fcOptions(), ui[`${K.key}_c`])}</select>
+        <select data-filter="${K.key}_s">${opts([['', 'Tous les statuts'], ['free', 'Non déclarées'], ['pending', 'En attente de remboursement'], ['paid', 'Remboursées'], ['rejected', 'Refusées']], ui[`${K.key}_s`])}</select>
+        <input type="month" data-filter="${K.key}_m" value="${esc(ui[`${K.key}_m`])}" title="Mois">
+      </div><div id="list"></div>`;
+    const list = () => {
+      if (!db[K.exps].length) return empty('receipt', 'Aucune dépense pour le moment.', `<button class="btn primary" data-action="${K.key}Exp">${icon('plus')} Ajouter une dépense</button>`);
+      const q = norm(ui[`${K.key}_q`]), sub = ui[`${K.key}_c`] ? fcSubtree(ui[`${K.key}_c`]) : null;
+      const rows = db[K.exps].filter((e) => (!ui[`${K.key}_m`] || e.date.startsWith(ui[`${K.key}_m`])) && (!sub || sub.has(e.catId)) && (!ui[`${K.key}_s`] || expState(e)[2] === ui[`${K.key}_s`])
+        && (!q || norm(`${e.supplier} ${e.note} ${fcPath(e.catId)}`).includes(q)))
+        .sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || 0) - (a.createdAt || 0));
+      if (!rows.length) return empty('eye', 'Aucun résultat pour ces filtres.');
+      const tot = (k) => sum(rows.filter((e) => expState(e)[2] === k), (e) => num(e.amount));
+      const chips = `<div class="chips"><div class="chip">Total<b>${money(sum(rows, (e) => num(e.amount)))}</b></div><div class="chip">Non déclarées<b class="neg">${money(tot('free'))}</b></div><div class="chip">En attente<b>${money(tot('pending'))}</b></div><div class="chip">Remboursées<b class="pos">${money(tot('paid'))}</b></div>${tot('rejected') ? `<div class="chip">Refusées<b>${money(tot('rejected'))}</b></div>` : ''}</div>`;
+      const foot = `<tfoot><tr>${td('', `${rows.length} dépense(s)`, 'td-main')}${td('', '')}${td('', '')}${td('Total', money(sum(rows, (e) => num(e.amount))), 'num')}${td('', '')}</tr></tfoot>`;
+      return chips + (ui[`${K.key}_c`] ? `<div class="card section"><h3>Détail — ${esc(fcPath(ui[`${K.key}_c`]))}</h3>${catTree(rows, ui[`${K.key}_c`])}</div>` : '') + table(['Date · catégorie', 'Description', 'Statut', 'Montant#', ''], expRows(rows), foot);
+    };
+    return { title: K.L.exps, html, list, actions: `<button class="btn" data-action="${K.key}ReportNew" title="Préparer un relevé">${icon('file')}<span class="lbl">Relevé</span></button><button class="btn primary" data-action="${K.key}Exp">${icon('plus')}<span class="lbl">Dépense</span></button>` };
+  }
+
+  // Arbre catégorie › sous-catégorie › sous-sous-catégorie avec totaux
+  function catTree(list, rootId = '') {
+    const { t, none } = catTotals(list);
+    const rows = [];
+    const walk = (pid, lvl) => fcKids(pid).forEach((c) => { if (!t[c.id]) return; rows.push(`<div class="ct-row lvl${lvl}"><span>${esc(c.name)}</span><b>${money(t[c.id])}</b></div>`); walk(c.id, lvl + 1); });
+    if (rootId) { const c = fcById(rootId); if (c && t[c.id]) { rows.push(`<div class="ct-row lvl0"><span>${esc(c.name)}</span><b>${money(t[c.id])}</b></div>`); walk(c.id, 1); } } else walk('', 0);
+    if (!rootId && none > 0) rows.push(`<div class="ct-row lvl0"><span>(sans catégorie)</span><b>${money(none)}</b></div>`);
+    return `<div class="cat-totals">${rows.join('') || '<p class="muted small">—</p>'}</div>`;
+  }
+
+  function viewFarmReports() {
+    const rows = [...db[K.reps]].sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || 0) - (a.createdAt || 0));
+    const html = `
+      <div class="chips"><div class="chip">Total des relevés<b>${money(sum(rows, repTotal))}</b></div><div class="chip">Remboursé<b class="pos">${money(sum(rows, repPaid))}</b></div><div class="chip">Reste à recevoir<b class="neg">${money(sum(rows, (r) => Math.max(0, repRest(r))))}</b></div><div class="chip">Hors relevé<b>${money(sum(freeExpenses(), (e) => num(e.amount)))}</b></div></div>
+      <div class="quick quick-2">
+        <button class="btn primary" data-action="${K.key}ReportNew">${icon('file')} Nouveau relevé</button>
+        <button class="btn ok" data-action="${K.key}Pay">${icon('in')} Remboursement reçu</button>
+      </div>
+      ${rows.length ? table(['Relevé', 'Statut', 'Dépenses#', 'Total#', 'Remboursé#', 'Reste#'], rows.map((r) => { const [l, c] = repStatus(r), ex = repExpenses(r); return `<tr class="clickable" data-action="go" data-href="#/${K.key}-report/${r.id}">
+        ${td('', `${esc(r.number)} <span class="muted small" style="font-weight:400">· ${fmtDate(r.date)}${r.from || r.to ? ` · ${r.from ? fmtDate(r.from) : '…'} → ${r.to ? fmtDate(r.to) : '…'}` : ''}</span>`, 'td-main')}
+        ${td('Statut', `<span class="badge ${c}">${l}</span>`)}${td('Dépenses', ex.length, 'num')}${td('Total', money(repTotal(r)), 'num')}${td('Remboursé', money(repPaid(r)), 'num')}${td('Reste', `<b class="${repRest(r) > EPS ? 'neg' : ''}">${money(repRest(r))}</b>`, 'num')}</tr>`; }))
+      : empty('file', `Aucun relevé. Regroupez vos dépenses dans un relevé pour l'envoyer à ${esc(farmPayer())}.`, `<button class="btn primary" data-action="${K.key}ReportNew">${icon('file')} Préparer un relevé</button>`)}`;
+    return { title: 'Relevés & remboursements', html };
+  }
+
+  function viewFarmReport(id) {
+    const r = byId(db[K.reps], id);
+    if (!r) return { title: 'Relevé', html: empty('eye', 'Relevé introuvable.', '<a class="btn" href="#/${K.key}-reports">Retour</a>') };
+    const [l, c, st] = repStatus(r), ex = repExpenses(r), counted = ex.filter(fCounted), rej = ex.filter((e) => e.rejected);
+    const draft = r.status === 'draft' && !(r.payments || []).length;
+    const html = `
+      <p><a href="#/${K.key}-reports" class="small">← Relevés</a></p>
+      <div class="grid kpis">
+        <div class="card kpi accent"><div class="label">Total à rembourser</div><div class="value">${money(repTotal(r))}</div><div class="sub">${counted.length} dépense(s)${rej.length ? ` · ${rej.length} refusée(s)` : ''}</div></div>
+        <div class="card kpi"><div class="label">Remboursé</div><div class="value pos">${money(repPaid(r))}</div><div class="sub">${(r.payments || []).length} paiement(s)</div></div>
+        <div class="card kpi"><div class="label">Reste à recevoir</div><div class="value ${repRest(r) > EPS ? 'neg' : ''}">${money(repRest(r))}</div><div class="sub">de ${esc(r.payer || farmPayer())}</div></div>
+        <div class="card kpi"><div class="label">Statut</div><div class="value" style="font-size:18px"><span class="badge ${c}">${l}</span></div><div class="sub">${r.sentAt ? `envoyé le ${fmtDate(r.sentAt)}` : `créé le ${fmtDate(r.date)}`}${r.verifiedAt ? ` · vérifié le ${fmtDate(r.verifiedAt)}` : ''}</div></div>
+      </div>
+      <div class="actions-row rep-actions">
+        <button class="btn" data-action="${K.key}ReportPrint" data-id="${id}">${icon('print')} Imprimer / PDF</button>
+        <button class="btn" data-action="${K.key}ReportShare" data-id="${id}">${icon('share')} Envoyer</button>
+        <button class="btn" data-action="${K.key}ReportCsv" data-id="${id}">${icon('download')} Excel (CSV)</button>
+        ${r.status === 'draft' ? `<button class="btn primary" data-action="${K.key}ReportStatus" data-id="${id}" data-s="sent">${icon('check')} Marquer envoyé</button>` : ''}
+        ${r.status === 'sent' && st !== 'paid' ? `<button class="btn primary" data-action="${K.key}ReportStatus" data-id="${id}" data-s="verified">${icon('check')} Marquer vérifié</button>` : ''}
+        ${st !== 'paid' ? `<button class="btn ok" data-action="${K.key}Pay" data-id="${id}">${icon('in')} Remboursement reçu</button>` : ''}
+        ${draft ? `<button class="btn" data-action="${K.key}ReportAdd" data-id="${id}">${icon('plus')} Ajouter des dépenses</button>` : ''}
+        ${r.status !== 'draft' && !(r.payments || []).length ? `<button class="btn" data-action="${K.key}ReportStatus" data-id="${id}" data-s="draft">${icon('undo')} Repasser en brouillon</button>` : ''}
+        ${!(r.payments || []).length ? `<button class="btn danger" data-action="${K.key}ReportDel" data-id="${id}">${icon('trash')} Supprimer le relevé</button>` : ''}
+      </div>
+      ${!draft ? `<p class="hint">Relevé ${r.status === 'draft' ? 'avec remboursement' : 'envoyé'} : ses dépenses ne sont plus modifiables. Si ${K.who} refuse une dépense, utilisez « Refuser » : elle sort du total.</p>` : '<p class="hint">Brouillon : vous pouvez encore ajouter ou retirer des dépenses. Imprimez ou envoyez-le, puis « Marquer envoyé ».</p>'}
+      <div class="grid-2">
+        <div class="card section"><h3>Par catégorie</h3>${catTree(counted)}</div>
+        <div class="card section"><h3>Remboursements reçus</h3>
+          ${(r.payments || []).length ? `<div class="list farm-list">${r.payments.map((p) => `<div class="list-item"><span>${fmtDate(p.date)} — <b>${money(p.amount)}</b><br><span class="muted small">${p.walletId ? `encaissé dans ${esc(walletName(p.walletId))}` : 'hors trésorerie'}${p.note ? ` · ${esc(p.note)}` : ''}</span></span>${btnI(`${K.key}PayDel`, 'trash', 'Supprimer', `data-id="${id}" data-p="${p.id}"`, 'danger')}</div>`).join('')}</div>` : '<p class="muted small">Aucun remboursement pour le moment.</p>'}
+        </div>
+      </div>
+      <div class="card section"><h3>Dépenses du relevé</h3>
+        ${ex.length ? table(['Date · catégorie', 'Description', 'Montant#', ''], ex.map((e) => `<tr class="${e.rejected ? 'rejected' : ''}">
+          ${td('', `${fmtDate(e.date)} · ${esc(fcPath(e.catId))}${e.rejected ? ' <span class="badge bad">refusée</span>' : ''}`, 'td-main')}
+          ${td('Description', `${e.supplier ? `<b>${esc(e.supplier)}</b> ` : ''}${esc(e.note || '')}` || '—')}
+          ${td('Montant', money(e.amount), 'num')}
+          ${td('', (draft ? btnI(`${K.key}Exp`, 'edit', 'Modifier', `data-id="${e.id}"`) + btnI(`${K.key}ReportRemove`, 'x', 'Retirer du relevé', `data-id="${e.id}"`) : '') + (st !== 'paid' || e.rejected ? `<button type="button" class="btn sm" data-action="${K.key}Reject" data-id="${e.id}">${e.rejected ? 'Rétablir' : 'Refuser'}</button>` : ''), 'td-actions')}</tr>`), `<tfoot><tr>${td('', 'Total', 'td-main')}${td('', '')}${td('Total', money(repTotal(r)), 'num')}${td('', '')}</tr></tfoot>`) : '<p class="muted small">Aucune dépense dans ce relevé.</p>'}
+      </div>
+      ${r.note ? `<div class="card section"><h3>Note</h3><p>${esc(r.note)}</p></div>` : ''}`;
+    return { title: `Relevé ${r.number}`, html, actions: `<button class="btn" data-action="${K.key}ReportPrint" data-id="${id}">${icon('print')}<span class="lbl">Imprimer</span></button>` };
+  }
+
+  function viewFarmCats() {
+    if (ensureFarmCats()) save();
+    const { t } = catTotals(db[K.exps]);
+    const node = (c, lvl) => {
+      const kids = fcKids(c.id), used = [...fcSubtree(c.id)].some((id) => db[K.exps].some((e) => e.catId === id));
+      return `<div class="fc-node lvl${lvl}">
+        <div class="fc-row"><span class="fc-name">${esc(c.name)}${kids.length ? ` <span class="muted small">(${kids.length})</span>` : ''}</span>
+          <span class="fc-tot muted small">${t[c.id] ? money(t[c.id]) : ''}</span>
+          <span class="fc-btns">${lvl < FARM_MAX_DEPTH - 1 ? btnI(`${K.key}CatEdit`, 'plus', 'Ajouter une sous-catégorie', `data-parent="${c.id}"`) : ''}${btnI(`${K.key}CatEdit`, 'edit', 'Modifier / déplacer', `data-id="${c.id}"`)}${btnI(`${K.key}CatDel`, 'trash', used ? 'Utilisée par des dépenses' : kids.length ? 'Supprimez d\'abord les sous-catégories' : 'Supprimer', `data-id="${c.id}" ${used || kids.length ? 'disabled' : ''}`, 'danger')}</span></div>
+        ${kids.map((k) => node(k, lvl + 1)).join('')}</div>`;
+    };
+    const html = `
+      <div class="card section"><div class="section-head"><h3>${K.L.settings}</h3><button class="btn sm" data-action="${K.key}Settings">${icon('edit')} Modifier</button></div>
+        <dl class="info-list"><dt>Nom</dt><dd>${esc(farmName())}</dd><dt>Remboursé par</dt><dd>${esc(farmPayer())} <span class="muted small">(${K.payerRole})</span></dd></dl></div>
+      <div class="card section"><div class="section-head"><h3>Catégories › sous-catégories › sous-sous-catégories</h3><button class="btn sm primary" data-action="${K.key}CatEdit">${icon('plus')} Catégorie</button></div>
+        <div class="fc-tree">${fcKids('').map((c) => node(c, 0)).join('') || '<p class="muted small">Aucune catégorie.</p>'}</div>
+        <p class="hint">Jusqu'à 3 niveaux. Une catégorie utilisée par des dépenses ne peut pas être supprimée, mais elle peut être renommée ou déplacée.</p>
+      </div>`;
+    return { title: K.L.cats, html, actions: `<button class="btn primary" data-action="${K.key}CatEdit">${icon('plus')}<span class="lbl">Catégorie</span></button>` };
+  }
+
+  Object.assign(ROUTES, {
+    [K.key]: viewFarm,
+    [`${K.key}-exp`]: viewFarmExpenses,
+    [`${K.key}-reports`]: viewFarmReports,
+    [`${K.key}-report`]: (id) => viewFarmReport(id),
+    [`${K.key}-cats`]: viewFarmCats,
+  });
+  SECTIONS[K.key].stat = farmHomeStat;
+
+  /* ------------------------------ Formulaires ------------------------------ */
+  function farmCatForm(id, parentId) {
+    const c = id ? fcById(id) : null;
+    const pid = c ? c.parentId || '' : parentId || '';
+    const height = c ? fcHeight(c.id) : 1;
+    const sub = c ? fcSubtree(c.id) : new Set();
+    const parents = [['', '— Aucune (catégorie principale) —'], ...fcOptions(false).filter(([cid]) => !sub.has(cid) && fcDepth(cid) + height <= FARM_MAX_DEPTH)];
+    openModal({
+      title: c ? 'Modifier la catégorie' : pid ? 'Nouvelle sous-catégorie' : 'Nouvelle catégorie',
+      body: `<div class="form-grid">
+        ${field('Nom *', inp('name', c?.name || '', 'required autocomplete="off"'), 'full')}
+        ${field('Placer dans', sel('parentId', parents, pid), 'full')}
+      </div>`,
+      onSubmit(f) {
+        const name = f.name.trim();
+        if (!name) { toast('Nom obligatoire', 'bad'); return false; }
+        if (db[K.cats_coll].some((x) => x.id !== id && (x.parentId || '') === (f.parentId || '') && norm(x.name) === norm(name))) { toast('Cette catégorie existe déjà à cet endroit', 'bad'); return false; }
+        if (c) Object.assign(c, { name, parentId: f.parentId || '' });
+        else db[K.cats_coll].push({ id: uid(), name, parentId: f.parentId || '', createdAt: Date.now() });
+        for (const e of db[K.exps]) if (e.txId) syncFarmExpTx(e); // libellés en trésorerie
+        commit(); toast('Catégorie enregistrée');
+      },
+    });
+  }
+
+  // Choix de catégorie en cascade (3 listes)
+  function catPickerHtml(catId) {
+    const chain = fcChain(catId).map((c) => c.id);
+    return `<div class="cat-pick full">${[0, 1, 2].map((i) => `<label class="field"><span>${['Catégorie *', 'Sous-catégorie', 'Sous-sous-catégorie'][i]}</span><select data-lvl="${i}" data-val="${chain[i] || ''}"></select></label>`).join('')}<input type="hidden" name="catId" value="${esc(catId || '')}"></div>`;
+  }
+  function bindCatPicker(form) {
+    const sels = $$('.cat-pick select', form);
+    const fill = (i) => {
+      const s = sels[i], parent = i ? sels[i - 1].value : '';
+      const wrap = s.closest('.field');
+      if (i && (!parent || parent === '__new')) { wrap.hidden = true; s.innerHTML = ''; return; }
+      const kids = fcKids(parent);
+      s.innerHTML = opts([['', i ? '— (aucune) —' : '— Choisir —'], ...kids.map((c) => [c.id, c.name]), ['__new', '+ Nouvelle…']], s.dataset.val || '');
+      wrap.hidden = false;
+    };
+    const update = () => { const v = [...sels].map((s) => s.value).filter((x) => x && x !== '__new'); form.elements.catId.value = v.at(-1) || ''; };
+    sels.forEach((s, i) => (s.onchange = () => {
+      if (s.value === '__new') {
+        const name = (prompt(`Nom de la nouvelle ${['catégorie', 'sous-catégorie', 'sous-sous-catégorie'][i]} :`) || '').trim();
+        const parent = i ? sels[i - 1].value : '';
+        if (name) {
+          const ex = fcKids(parent).find((c) => norm(c.name) === norm(name));
+          const nc = ex || { id: uid(), name, parentId: parent, createdAt: Date.now() };
+          if (!ex) { db[K.cats_coll].push(nc); save(); }
+          s.dataset.val = nc.id;
+        } else s.dataset.val = '';
+        fill(i);
+      } else s.dataset.val = s.value;
+      for (let j = i + 1; j < sels.length; j++) { sels[j].dataset.val = ''; fill(j); }
+      update();
+    }));
+    sels.forEach((_, i) => fill(i));
+    update();
+  }
+
+  function farmExpForm(id, preset = {}) {
+    if (ensureFarmCats()) save();
+    const e = id ? byId(db[K.exps], id) : null;
+    const r = e && fRep(e), locked = repLocked(r);
+    const d = e || { date: today(), amount: '', catId: preset.catId || ui[`${K.key}_lastCat`] || '', supplier: '', note: '', walletId: ui[`${K.key}_lastWallet`] ?? '' };
+    const suppliers = [...new Set(db[K.exps].map((x) => x.supplier).filter(Boolean))].sort();
+    openModal({
+      title: e ? (locked ? 'Dépense (relevé envoyé)' : 'Modifier la dépense') : K.L.newExp,
+      readOnly: locked,
+      body: `${locked ? `<p class="banner warn">${icon('lock')}<span>Cette dépense est dans le relevé <b>${esc(r.number)}</b> (${repStatus(r)[0].toLowerCase()}). Repassez le relevé en brouillon pour la modifier.</span></p>` : ''}
+      <fieldset ${locked ? 'disabled' : ''} style="border:0;padding:0;margin:0"><div class="form-grid">
+        ${field('Date', inp('date', d.date, 'type="date" required'))}
+        ${field('Montant *', numInp('amount', d.amount, 'min="0.01" required'))}
+        ${catPickerHtml(d.catId)}
+        ${field(K.partyLabel, inp('supplier', d.supplier, 'list="farmSup" autocomplete="off"') + `<datalist id="farmSup">${suppliers.map((s) => `<option value="${esc(s)}">`).join('')}</datalist>`)}
+        ${field('Payé avec', sel('walletId', [['', 'Mon argent (hors trésorerie)'], ...walletOpts()], d.walletId || ''))}
+        ${field('Description / détail', inp('note', d.note, `placeholder="${esc(K.notePh)}"`), 'full')}
+      </div></fieldset>
+      ${r && !locked ? `<p class="hint">Dans le relevé brouillon ${esc(r.number)}.</p>` : ''}`,
+      footExtra: e && !locked ? `<button type="button" class="btn danger" data-action="${K.key}ExpDel" data-id="${e.id}">${icon('trash')} Supprimer</button>` : '',
+      onMount(form) { if (!locked) bindCatPicker(form); },
+      onSubmit(f) {
+        const amount = round2(num(f.amount));
+        if (amount <= 0) { toast('Montant invalide', 'bad'); return false; }
+        if (!f.catId) { toast('Choisissez une catégorie', 'bad'); return false; }
+        const rec = { date: f.date || today(), amount, catId: f.catId, supplier: f.supplier.trim(), note: f.note.trim(), walletId: f.walletId || '' };
+        let x = e;
+        if (x) Object.assign(x, rec); else { x = { id: uid(), createdAt: Date.now(), reportId: '', rejected: false, txId: '', ...rec }; db[K.exps].push(x); }
+        syncFarmExpTx(x);
+        ui[`${K.key}_lastCat`] = f.catId; ui[`${K.key}_lastWallet`] = f.walletId || '';
+        commit(); toast(e ? 'Dépense modifiée' : `Dépense enregistrée : ${moneyTxt(amount)}`);
+      },
+    });
+  }
+  function farmExpDelete(id) {
+    const e = byId(db[K.exps], id); if (!e) return;
+    const r = fRep(e);
+    if (repLocked(r)) return toast(`Dépense dans le relevé ${r.number} (envoyé) : impossible de la supprimer`, 'warn');
+    if (!confirm(`Supprimer la dépense de ${moneyTxt(e.amount)} (${fcPath(e.catId)}) ?${e.txId ? '\nLe mouvement de trésorerie lié sera aussi supprimé.' : ''}`)) return;
+    db[K.exps] = db[K.exps].filter((x) => x.id !== id);
+    if (e.txId) db.transactions = db.transactions.filter((t) => t.id !== e.txId);
+    closeModal(); commit(); toast('Dépense supprimée');
+  }
+
+  // Choix des dépenses (hors relevé) pour un relevé neuf ou existant
+  function farmReportForm(reportId) {
+    const r = reportId ? byId(db[K.reps], reportId) : null;
+    const free = freeExpenses().sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+    if (!free.length) return toast(r ? 'Aucune dépense hors relevé à ajouter' : 'Aucune dépense à déclarer : toutes sont déjà dans un relevé', 'warn');
+    openModal({
+      title: r ? `Ajouter au relevé ${r.number}` : 'Nouveau relevé de dépenses', wide: true, submitLabel: r ? 'Ajouter' : 'Créer le relevé',
+      body: `<div class="form-grid">
+        ${field('Du', inp('from', free[0].date, 'type="date"'))}
+        ${field('Au', inp('to', today(), 'type="date"'))}
+        ${r ? '' : field('Remboursé par', inp('payer', farmPayer()))}
+        ${r ? '' : field('Note', inp('note', '', 'placeholder="ex. dépenses de novembre"'))}
+      </div>
+      <div class="section-head" style="margin-top:8px"><label class="check"><input type="checkbox" id="frAll" checked> <b>Tout cocher</b></label><span>Total : <b id="frTot"></b></span></div>
+      <div id="frRows" class="fr-rows"></div>`,
+      onMount(form) {
+        const rows = () => {
+          const a = form.elements.from.value, b = form.elements.to.value;
+          const list = free.filter((e) => (!a || e.date >= a) && (!b || e.date <= b));
+          $('#frRows', form).innerHTML = list.length ? list.map((e) => `<label class="check fr-row"><input type="checkbox" data-e="${e.id}" checked><span>${fmtDate(e.date)} · <b>${esc(fcPath(e.catId))}</b>${e.supplier || e.note ? `<br><span class="muted small">${esc([e.supplier, e.note].filter(Boolean).join(' — '))}</span>` : ''}</span><b>${money(e.amount)}</b></label>`).join('') : '<p class="muted small">Aucune dépense hors relevé sur cette période.</p>';
+          tot();
+        };
+        const tot = () => { $('#frTot', form).textContent = moneyTxt(sum($$('#frRows input:checked', form), (i) => num(byId(db[K.exps], i.dataset.e).amount))); };
+        form.elements.from.addEventListener('change', rows); form.elements.to.addEventListener('change', rows);
+        $('#frAll', form).onchange = (ev) => { $$('#frRows input', form).forEach((i) => (i.checked = ev.target.checked)); tot(); };
+        form.addEventListener('change', (ev) => { if (ev.target.matches('#frRows input')) tot(); });
+        rows();
+      },
+      onSubmit(f, form) {
+        const ids = $$('#frRows input:checked', form).map((i) => i.dataset.e);
+        if (!ids.length) { toast('Cochez au moins une dépense', 'bad'); return false; }
+        let rep = r;
+        if (!rep) {
+          rep = { id: uid(), createdAt: Date.now(), number: nextReportNumber(), date: today(), from: f.from, to: f.to, payer: (f.payer || '').trim() || farmPayer(), status: 'draft', sentAt: '', verifiedAt: '', payments: [], note: f.note };
+          db[K.reps].push(rep);
+        } else {
+          if (f.from && (!rep.from || f.from < rep.from)) rep.from = f.from;
+          if (f.to && (!rep.to || f.to > rep.to)) rep.to = f.to;
+        }
+        for (const id of ids) { const e = byId(db[K.exps], id); if (e && !e.reportId) { e.reportId = rep.id; e.rejected = false; } }
+        commit(); toast(`${ids.length} dépense(s) dans le relevé ${rep.number}`);
+        setTimeout(() => go(`#/${K.key}-report/${rep.id}`), 0);
+      },
+    });
+  }
+
+  function farmPayForm(reportId) {
+    const open = db[K.reps].filter((r) => repRest(r) > EPS).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+    if (!open.length) return toast(freeExpenses().length ? "Créez d'abord un relevé avec vos dépenses" : 'Aucun relevé en attente de remboursement', 'warn');
+    const def = reportId && open.some((r) => r.id === reportId) ? reportId : open[0].id;
+    openModal({
+      title: 'Remboursement reçu',
+      body: `<div class="form-grid">
+        ${field('Relevé', sel('reportId', open.map((r) => [r.id, `${r.number} — reste ${moneyTxt(repRest(r))}`]), def), 'full')}
+        ${field('Date', inp('date', today(), 'type="date" required'))}
+        ${field('Montant reçu *', `<div class="input-row">${numInp('amount', '', 'min="0.01" required')}<button type="button" class="btn sm" id="fpAll">Tout</button></div>`)}
+        ${field('Encaissé dans', sel('walletId', [['', 'Hors trésorerie (mon argent)'], ...walletOpts()], ui[`${K.key}_lastPayWallet`] ?? ''))}
+        ${field('Note', inp('note', '', 'placeholder="ex. espèces, chèque n°…"'))}
+      </div><p class="hint" id="fpHint"></p>`,
+      onMount(form) {
+        const upd = () => { const r = byId(db[K.reps], form.elements.reportId.value); form._rest = repRest(r); $('#fpAll', form).textContent = moneyTxt(form._rest); $('#fpHint', form).innerHTML = `Relevé ${esc(r.number)} : total ${money(repTotal(r))} · déjà remboursé ${money(repPaid(r))} · <b>reste ${money(form._rest)}</b>`; };
+        form.elements.reportId.addEventListener('change', () => { upd(); form.elements.amount.value = form._rest; });
+        $('#fpAll', form).onclick = () => { form.elements.amount.value = form._rest; };
+        upd(); form.elements.amount.value = form._rest;
+      },
+      onSubmit(f) {
+        const r = byId(db[K.reps], f.reportId), amount = round2(num(f.amount));
+        if (!r || amount <= 0) { toast('Montant invalide', 'bad'); return false; }
+        if (amount > repRest(r) + EPS && !confirm(`Le montant dépasse le reste du relevé (${moneyTxt(repRest(r))}). Continuer ?`)) return false;
+        const p = { id: uid(), date: f.date || today(), amount, walletId: f.walletId || '', note: f.note, txId: '' };
+        r.payments = [...(r.payments || []), p];
+        if (r.status === 'draft') { r.status = 'sent'; r.sentAt ||= p.date; }
+        syncFarmPayTx(r, p);
+        ui[`${K.key}_lastPayWallet`] = f.walletId || '';
+        commit(); toast(`Remboursement de ${moneyTxt(amount)} enregistré${repRest(r) <= EPS ? ' — relevé soldé' : ''}`);
+      },
+    });
+  }
+
+  function farmSettingsForm() {
+    openModal({
+      title: K.L.settings,
+      body: `<div class="form-grid">
+        ${field(K.L.nameField, inp('farmName', farmName()), 'full')}
+        ${field(`Remboursé par (${K.payerRole})`, inp(`${K.key}Payer`, farmPayer()), 'full')}
+      </div>`,
+      onSubmit(f) { db.settings[`${K.key}Name`] = f.farmName.trim() || K.name; db.settings[`${K.key}Payer`] = f.farmPayer.trim() || K.payer; commit(); toast('Réglages enregistrés'); },
+    });
+  }
+
+  /* ------------------------------ Impression / envoi ------------------------------ */
+  function farmReportPrintHtml(r) {
+    const S = db.settings, ex = repExpenses(r), counted = ex.filter(fCounted), rej = ex.filter((e) => e.rejected);
+    const { t, none } = catTotals(counted);
+    const sumRows = [];
+    const walk = (pid, lvl) => fcKids(pid).forEach((c) => { if (!t[c.id]) return; sumRows.push(`<tr class="lv${lvl}"><td style="padding-left:${6 + lvl * 18}px">${lvl ? '└ ' : ''}${esc(c.name)}</td><td class="num">${money(t[c.id])}</td></tr>`); walk(c.id, lvl + 1); });
+    walk('', 0);
+    if (none > 0) sumRows.push(`<tr class="lv0"><td>(sans catégorie)</td><td class="num">${money(none)}</td></tr>`);
+    return `<div class="p-page farm-print">
+      <div class="p-head">
+        <div><h1>${esc(farmName())}</h1>${[S.company !== farmName() ? S.company : '', S.address, S.phone].filter(Boolean).map((x) => `<div>${esc(x)}</div>`).join('')}</div>
+        <div style="text-align:right"><h1>${K.L.printTitle}</h1><div>N° <b>${esc(r.number)}</b></div><div>Date : ${fmtDate(r.date)}</div>${r.from || r.to ? `<div>Période : ${r.from ? fmtDate(r.from) : '…'} au ${r.to ? fmtDate(r.to) : '…'}</div>` : ''}</div>
+      </div>
+      <div class="p-box"><b>À l'attention de :</b> ${esc(r.payer || farmPayer())} — ${K.payerRole}<div>Objet : ${K.L.object}</div>${r.note ? `<div>${esc(r.note)}</div>` : ''}</div>
+      <h3 style="margin-top:18px">Récapitulatif par catégorie</h3>
+      <table><thead><tr><th>Catégorie › sous-catégorie › sous-sous-catégorie</th><th class="num">Montant</th></tr></thead><tbody>${sumRows.join('')}</tbody></table>
+      <h3 style="margin-top:18px">Détail des dépenses (${counted.length})</h3>
+      <table><thead><tr><th>Date</th><th>Catégorie</th><th>${K.partyLabel} / détail</th><th class="num">Montant</th></tr></thead><tbody>
+        ${counted.map((e) => `<tr><td>${fmtDate(e.date)}</td><td>${esc(fcPath(e.catId))}</td><td>${esc([e.supplier, e.note].filter(Boolean).join(' — '))}</td><td class="num">${money(e.amount)}</td></tr>`).join('')}
+      </tbody></table>
+      ${rej.length ? `<p style="margin-top:10px"><small>Dépenses refusées (non comptées) : ${rej.map((e) => `${fmtDate(e.date)} ${esc(fcPath(e.catId))} ${money(e.amount)}`).join(' ; ')}</small></p>` : ''}
+      <div class="p-totals">
+        <div class="grand"><span>Total à rembourser</span><span>${money(repTotal(r))}</span></div>
+        ${(r.payments || []).map((p) => `<div><span>Remboursé le ${fmtDate(p.date)}</span><span>−${money(p.amount)}</span></div>`).join('')}
+        ${(r.payments || []).length ? `<div class="grand"><span>Reste à rembourser</span><span>${money(repRest(r))}</span></div>` : ''}
+      </div>
+      <div class="p-sign"><div>Établi par</div><div>Vérifié par ${K.who} (${esc(r.payer || farmPayer())})</div><div>Payé le …… / …… / ……</div></div>
+    </div>`;
+  }
+  function farmReportText(r) {
+    const { t } = catTotals(repExpenses(r).filter(fCounted));
+    const lines = fcKids('').filter((c) => t[c.id]).map((c) => `• ${c.name} : ${moneyTxt(t[c.id])}`);
+    return `${farmName()} — ${K.L.printTitle} ${r.number}\n${r.from || r.to ? `Période : ${r.from ? fmtDate(r.from) : '…'} au ${r.to ? fmtDate(r.to) : '…'}\n` : ''}À l'attention de : ${r.payer || farmPayer()}\n\n${lines.join('\n')}\n\nTotal à rembourser : ${moneyTxt(repTotal(r))}${repPaid(r) ? `\nDéjà remboursé : ${moneyTxt(repPaid(r))}\nReste : ${moneyTxt(repRest(r))}` : ''}`;
+  }
+  function farmReportCsvFile(r) {
+    const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`, n = (v) => String(round2(num(v))).replace('.', ',');
+    const rows = [['Date', 'Catégorie', 'Sous-catégorie', 'Sous-sous-catégorie', K.partyLabel, 'Détail', 'Montant', 'Statut']];
+    for (const e of repExpenses(r)) { const ch = fcChain(e.catId).map((c) => c.name); rows.push([fmtDate(e.date), ch[0] || '', ch[1] || '', ch[2] || '', e.supplier, e.note, n(e.amount), e.rejected ? 'Refusée' : 'À rembourser']); }
+    rows.push(['', '', '', '', '', 'TOTAL', n(repTotal(r)), '']);
+    const csv = '﻿' + rows.map((x) => x.map((v, i) => (i === 6 ? v : q(v))).join(';')).join('\r\n');
+    return new File([csv], `releve-${r.number}.csv`, { type: 'text/csv' });
+  }
+  async function farmReportShare(r) {
+    const text = farmReportText(r), file = farmReportCsvFile(r);
+    try {
+      if (navigator.canShare?.({ files: [file] })) return await navigator.share({ title: `Relevé ${r.number}`, text, files: [file] });
+      if (navigator.share) return await navigator.share({ title: `Relevé ${r.number}`, text });
+    } catch (err) { if (err?.name === 'AbortError') return; }
+    try { await navigator.clipboard.writeText(text); toast('Résumé copié : collez-le dans WhatsApp ou un e-mail'); } catch { toast('Partage non disponible : utilisez Imprimer / PDF', 'warn'); }
+  }
+
+  /* ------------------------------ Actions ------------------------------ */
+  const farmBaseEditTx = ACTIONS.editTx, farmBaseDeleteTx = ACTIONS.deleteTx;
+  ACTIONS.editTx = (d) => {
+    const t = byId(db.transactions, d.id);
+    if (t?.[`${K.key}ExpId`] && byId(db[K.exps], t[`${K.key}ExpId`])) return farmExpForm(t[`${K.key}ExpId`]);
+    if (t?.[`${K.key}ReportId`] && byId(db[K.reps], t[`${K.key}ReportId`])) return go(`#/${K.key}-report/${t[`${K.key}ReportId`]}`);
+    return farmBaseEditTx(d);
+  };
+  ACTIONS.deleteTx = (d) => {
+    const t = byId(db.transactions, d.id);
+    if (t?.[`${K.key}ExpId`] && byId(db[K.exps], t[`${K.key}ExpId`])) return farmExpDelete(t[`${K.key}ExpId`]);
+    if (t?.[`${K.key}ReportId`] && byId(db[K.reps], t[`${K.key}ReportId`])) return ACTIONS[`${K.key}PayDel`]({ id: t[`${K.key}ReportId`], p: t[`${K.key}PayId`] });
+    return farmBaseDeleteTx(d);
+  };
+
+  Object.assign(ACTIONS, {
+    [`${K.key}Exp`]: (d) => farmExpForm(d.id),
+    [`${K.key}ExpDel`]: (d) => farmExpDelete(d.id),
+    [`${K.key}CatEdit`]: (d) => farmCatForm(d.id, d.parent),
+    [`${K.key}CatDel`]: (d) => {
+      const c = fcById(d.id); if (!c) return;
+      if (fcKids(c.id).length || db[K.exps].some((e) => e.catId === c.id)) return toast('Catégorie utilisée : impossible de la supprimer', 'warn');
+      if (!confirm(`Supprimer la catégorie « ${c.name} » ?`)) return;
+      db[K.cats_coll] = db[K.cats_coll].filter((x) => x.id !== c.id); commit(); toast('Catégorie supprimée');
+    },
+    [`${K.key}Settings`]: () => farmSettingsForm(),
+    [`${K.key}Period`]: (d) => { ui[`${K.key}_period`] = d.p; render(); },
+    [`${K.key}FilterCat`]: (d) => { ui[`${K.key}_c`] = d.id || ''; ui[`${K.key}_m`] = ui[`${K.key}_period`] === 'month' ? today().slice(0, 7) : ''; ui[`${K.key}_s`] = ''; ui[`${K.key}_q`] = ''; go(`#/${K.key}-exp`); },
+    [`${K.key}ReportNew`]: () => farmReportForm(),
+    [`${K.key}ReportAdd`]: (d) => farmReportForm(d.id),
+    [`${K.key}ReportRemove`]: (d) => { const e = byId(db[K.exps], d.id), r = e && fRep(e); if (!e || repLocked(r)) return; e.reportId = ''; e.rejected = false; commit(); toast('Dépense retirée du relevé'); },
+    [`${K.key}Reject`]: (d) => {
+      const e = byId(db[K.exps], d.id); if (!e) return;
+      if (!e.rejected && !confirm(`${K.who[0].toUpperCase() + K.who.slice(1)} refuse cette dépense (${moneyTxt(e.amount)}) ? Elle ne sera plus comptée dans le relevé.`)) return;
+      e.rejected = !e.rejected; commit(); toast(e.rejected ? 'Dépense refusée : retirée du total' : 'Dépense rétablie');
+    },
+    [`${K.key}ReportStatus`]: (d) => {
+      const r = byId(db[K.reps], d.id); if (!r) return;
+      if (d.s === 'draft' && (r.payments || []).length) return;
+      r.status = d.s;
+      if (d.s === 'sent') r.sentAt = today();
+      if (d.s === 'verified') r.verifiedAt = today();
+      if (d.s === 'draft') { r.sentAt = ''; r.verifiedAt = ''; }
+      commit(); toast({ sent: `Relevé marqué envoyé à ${r.payer || farmPayer()}`, verified: `Relevé vérifié par ${K.who}`, draft: 'Relevé repassé en brouillon' }[d.s]);
+    },
+    [`${K.key}ReportDel`]: (d) => {
+      const r = byId(db[K.reps], d.id); if (!r || (r.payments || []).length) return;
+      if (!confirm(`Supprimer le relevé ${r.number} ? Ses dépenses ne sont pas supprimées : elles redeviennent « non déclarées ».`)) return;
+      for (const e of db[K.exps]) if (e.reportId === r.id) { e.reportId = ''; e.rejected = false; }
+      db[K.reps] = db[K.reps].filter((x) => x.id !== r.id); commit(); go(`#/${K.key}-reports`); toast('Relevé supprimé');
+    },
+    [`${K.key}Pay`]: (d) => farmPayForm(d.id),
+    [`${K.key}PayDel`]: (d) => {
+      const r = byId(db[K.reps], d.id), p = r && (r.payments || []).find((x) => x.id === d.p); if (!p) return;
+      if (!confirm(`Supprimer le remboursement de ${moneyTxt(p.amount)} du ${fmtDate(p.date)} ?${p.txId ? '\nLe mouvement de trésorerie lié sera aussi supprimé.' : ''}`)) return;
+      r.payments = r.payments.filter((x) => x.id !== p.id);
+      if (p.txId) db.transactions = db.transactions.filter((t) => t.id !== p.txId);
+      commit(); toast('Remboursement supprimé');
+    },
+    [`${K.key}ReportPrint`]: (d) => { const r = byId(db[K.reps], d.id); if (!r) return; $('#print').innerHTML = farmReportPrintHtml(r); closeModal(); setTimeout(() => window.print(), 60); },
+    [`${K.key}ReportShare`]: (d) => { const r = byId(db[K.reps], d.id); if (r) farmReportShare(r); },
+    [`${K.key}ReportCsv`]: (d) => { const r = byId(db[K.reps], d.id); if (r) { downloadFile(farmReportCsvFile(r)); toast('Fichier Excel (CSV) téléchargé'); } },
+  });
+}
+
+makeRecoverSpace({
+  key: 'farm', name: 'Ferme', payer: 'IBN AOUF', payerRole: "caissier de l'entreprise", who: 'le caissier', whoTo: 'au caissier',
+  cats_coll: 'farmCats', exps: 'farmExpenses', reps: 'farmReports', catPrefix: 'fc', numPrefix: 'REL',
+  txPrefix: 'Ferme', refundLabel: 'Remboursement ferme', partyLabel: 'Fournisseur / bénéficiaire', notePh: "ex. 20 sacs d'orge, facture n°…",
+  L: { exps: 'Dépenses de la ferme', newExp: 'Nouvelle dépense de la ferme', cats: 'Catégories de la ferme', settings: 'Réglages de la ferme', nameField: 'Nom de la ferme', printTitle: 'Relevé de dépenses', object: 'remboursement des dépenses de la ferme avancées' },
+});
+
+makeRecoverSpace({
+  key: 'zakat', name: 'Zakat', payer: 'TAIBA JAMIA', payerRole: 'association', who: "l'association", whoTo: "l'association",
+  cats_coll: 'zakatCats', exps: 'zakatExpenses', reps: 'zakatReports', catPrefix: 'zc', numPrefix: 'ZKT',
+  txPrefix: 'Zakat', refundLabel: 'Remboursement zakat', partyLabel: 'Bénéficiaire', notePh: 'ex. aide pour loyer, facture de matériaux, salaire de novembre…',
+  L: { exps: 'Dépenses de zakat', newExp: 'Nouvelle dépense de zakat', cats: 'Catégories de zakat', settings: 'Réglages de la zakat', nameField: "Nom de l'espace", printTitle: 'Relevé de zakat', object: 'remboursement de la zakat avancée' },
+  cats: [
+    ['Nécessiteux et démunis', [['Aide alimentaire', ['Couffin / denrées', 'Pain & lait']], ['Aide financière', []], ['Santé & médicaments', []], ['Vêtements', []], ['Loyer & factures', ['Loyer', 'Électricité / gaz', 'Eau']], ['Scolarité', []]]],
+    ['Rénovation de maison', [['Maçonnerie', []], ['Toiture & étanchéité', []], ['Plomberie', []], ['Électricité', []], ['Peinture & finitions', []], ['Portes & fenêtres', []], ['Matériaux', []], ["Main-d'œuvre", []]]],
+    ['Enseignants du Coran', [['Salaires', []], ['Primes', []]]],
+    ['Divers', []],
+  ],
+});
