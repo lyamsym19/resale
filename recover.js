@@ -380,6 +380,7 @@ function makeRecoverSpace(K) {
         if (amount <= 0) { toast('Montant invalide', 'bad'); return false; }
         if (!f.catId) { toast('Choisissez une catégorie', 'bad'); return false; }
         const rec = { date: f.date || today(), amount, catId: f.catId, supplier: f.supplier.trim(), note: f.note.trim(), walletId: f.walletId || '' };
+        if (K.partyColl && rec.supplier && !checkPartyType(rec.supplier, rec.catId)) return false;
         if (K.partyColl) {
           const before = db[K.partyColl].length, pt = rec.supplier ? partyFor(rec.supplier, rec.catId) : null;
           rec.partyId = pt?.id || ''; if (pt) rec.supplier = pt.name;
@@ -612,20 +613,42 @@ function makeRecoverSpace(K) {
   /* ------------------------------ Bénéficiaires ------------------------------ */
   function partyPrintSummary() { return ''; }
   function partyFor() { return null; }
+  function findParty() { return null; }
+  function checkPartyType() { return true; }
   if (K.partyColl) {
     const PT = Object.fromEntries(K.partyTypes.map(([k, label, root]) => [k, { label, root }]));
     const ptLabel = (k) => PT[k]?.label || 'Autre';
+    const AID_TYPES = K.partyTypes.filter(([, , root]) => root).map(([k]) => k);
+    // Un bénéficiaire peut cumuler plusieurs types d'aide (ex. nécessiteux + rénovation) ;
+    // le salaire des enseignants est réservé aux bénéficiaires de type « enseignant », qui peuvent aussi recevoir les autres aides.
+    const ptTypes = (pt) => (Array.isArray(pt?.types) ? pt.types : pt?.type && pt.type !== 'other' ? [pt.type] : []);
+    const ptHas = (pt, k) => ptTypes(pt).includes(k);
+    const ptLabels = (pt) => ptTypes(pt).map(ptLabel).join(' + ') || 'Autre';
+    const ptBadges = (pt) => (ptTypes(pt).length ? ptTypes(pt) : ['other']).map((k) => `<span class="badge ${k === 'teacher' ? 'info' : ''}">${esc(ptLabel(k))}</span>`).join(' ');
+    const setTypes = (pt, types) => { pt.types = AID_TYPES.filter((k) => types.includes(k)); pt.type = pt.types[0] || 'other'; };
     const parties = () => db[K.partyColl];
     const pById = (id) => byId(parties(), id);
     // Identifiant stable à partir du nom (même bénéficiaire = même fiche sur tous les appareils)
     const partyKey = (name) => slugId(name) || Array.from(name.trim()).map((c) => c.codePointAt(0).toString(36)).join('').slice(0, 60);
-    const typeFromCat = (catId) => K.partyTypes.find(([, , root]) => root && fcChain(catId)[0]?.name === root)?.[0] || 'other';
+    const typeFromCat = (catId) => K.partyTypes.find(([, , root]) => root && fcChain(catId)[0]?.name === root)?.[0] || '';
+    findParty = (name) => parties().find((x) => norm(x.name) === norm(name)) || null;
+    // Contrôle avant d'enregistrer une aide : renvoie false pour annuler
+    checkPartyType = (name, catId) => {
+      const pt = findParty(name), t = typeFromCat(catId);
+      if (!pt || !t || ptHas(pt, t)) return true;
+      if (t === 'teacher') {
+        if (!confirm(`« ${pt.name} » n'est pas enseignant du Coran : cette catégorie est réservée aux enseignants.\n\nL'ajouter comme enseignant du Coran ?`)) return false;
+      }
+      setTypes(pt, [...ptTypes(pt), t]);
+      setTimeout(() => toast(`${pt.name} : type « ${ptLabel(t)} » ajouté`), 1200);
+      return true;
+    };
     partyFor = (name, catId) => {
       const n = norm(name);
       let pt = parties().find((x) => norm(x.name) === n);
       if (!pt) {
         const id = `${K.key}p-${partyKey(name)}`;
-        pt = pById(id) || { id, createdAt: Date.now(), name: name.trim(), type: typeFromCat(catId), phone: '', address: '', family: '', monthly: '', note: '', active: true };
+        pt = pById(id) || { id, createdAt: Date.now(), name: name.trim(), types: typeFromCat(catId) ? [typeFromCat(catId)] : [], type: typeFromCat(catId) || 'other', phone: '', address: '', family: '', monthly: '', note: '', active: true };
         if (!pById(id)) parties().push(pt);
       }
       return pt;
@@ -642,10 +665,11 @@ function makeRecoverSpace(K) {
       const last = ex.reduce((m, e) => (e.date > m ? e.date : m), '');
       return { total: sum(ex, (e) => num(e.amount)), year: sum(ex.filter((e) => e.date.startsWith(y)), (e) => num(e.amount)), count: ex.length, last };
     };
-    const defaultCat = (pt) => {
-      const root = db[K.cats_coll].find((c) => !c.parentId && c.name === PT[pt.type]?.root);
+    const defaultCatFor = (pt, kind) => {
+      const t = kind === 'salary' ? 'teacher' : ptTypes(pt).find((k) => k !== 'teacher') || '';
+      const root = db[K.cats_coll].find((c) => !c.parentId && c.name === PT[t]?.root);
       if (!root) return '';
-      const sal = pt.type === 'teacher' && fcKids(root.id).find((c) => /salaire/i.test(c.name));
+      const sal = t === 'teacher' && fcKids(root.id).find((c) => /salaire/i.test(c.name));
       return (sal || root).id;
     };
     partyPrintSummary = (list) => {
@@ -655,11 +679,11 @@ function makeRecoverSpace(K) {
       const rows = [...m.entries()].sort((a, b) => b[1] - a[1]);
       return `<h3 style="margin-top:18px">Récapitulatif par ${K.partyLabel.toLowerCase()}</h3>
         <table><thead><tr><th>${K.partyLabel}</th><th>Type</th><th class="num">Montant</th></tr></thead><tbody>
-        ${rows.map(([id, v]) => { const pt = pById(id); return `<tr><td>${esc(pt?.name || '(non précisé)')}</td><td>${pt ? esc(ptLabel(pt.type)) : ''}</td><td class="num">${money(v)}</td></tr>`; }).join('')}</tbody></table>`;
+        ${rows.map(([id, v]) => { const pt = pById(id); return `<tr><td>${esc(pt?.name || '(non précisé)')}</td><td>${pt ? esc(ptLabels(pt)) : ''}</td><td class="num">${money(v)}</td></tr>`; }).join('')}</tbody></table>`;
     };
 
     const partyRows = (list) => list.map(({ p: pt, st }) => `<tr class="clickable" data-action="go" data-href="#/${K.key}-party/${pt.id}">
-      ${td('', `${esc(pt.name)} <span class="badge">${esc(ptLabel(pt.type))}</span>${pt.active === false ? ' <span class="badge bad">inactif</span>' : ''}`, 'td-main')}
+      ${td('', `${esc(pt.name)} ${ptBadges(pt)}${pt.active === false ? ' <span class="badge bad">inactif</span>' : ''}`, 'td-main')}
       ${td('Téléphone', pt.phone ? `<a href="tel:${esc(pt.phone)}">${esc(pt.phone)}</a>` : '—')}
       ${td('Dernière aide', st.last ? fmtDate(st.last) : '—')}
       ${td('Cette année', money(st.year), 'num')}
@@ -678,10 +702,10 @@ function makeRecoverSpace(K) {
       const list = () => {
         if (!parties().length) return empty('users', `Aucun ${K.partyLabel.toLowerCase()} pour le moment.`, `<button class="btn primary" data-action="${K.key}Party">${icon('plus')} Ajouter un ${K.partyLabel.toLowerCase()}</button>`);
         const q = norm(ui[q0]);
-        const rows = parties().filter((x) => (!ui[t0] || x.type === ui[t0]) && (!ui[a0] || (ui[a0] === 'active') === (x.active !== false)) && (!q || norm(`${x.name} ${x.phone} ${x.address} ${x.note}`).includes(q)))
+        const rows = parties().filter((x) => (!ui[t0] || (ui[t0] === 'other' ? !ptTypes(x).length : ptHas(x, ui[t0]))) && (!ui[a0] || (ui[a0] === 'active') === (x.active !== false)) && (!q || norm(`${x.name} ${x.phone} ${x.address} ${x.note}`).includes(q)))
           .map((x) => ({ p: x, st: pStats(x.id) })).sort((a, b) => (b.st.last || '').localeCompare(a.st.last || '') || a.p.name.localeCompare(b.p.name, 'fr'));
         if (!rows.length) return empty('eye', 'Aucun résultat.');
-        const chips = `<div class="chips">${K.partyTypes.map(([k, l]) => { const r = rows.filter((x) => x.p.type === k); return r.length ? `<div class="chip">${esc(l)} (${r.length})<b>${money(sum(r, (x) => x.st.year))}</b></div>` : ''; }).join('')}</div>`;
+        const chips = `<div class="chips">${K.partyTypes.map(([k, l]) => { const r = rows.filter((x) => (k === 'other' ? !ptTypes(x.p).length : ptHas(x.p, k))); return r.length ? `<div class="chip">${esc(l)} (${r.length})<b>${money(sum(r, (x) => x.st.year))}</b></div>` : ''; }).join('')}</div>`;
         const foot = `<tfoot><tr>${td('', `${rows.length} ${K.partyLabel.toLowerCase()}(s)`, 'td-main')}${td('', '')}${td('', '')}${td('Cette année', money(sum(rows, (x) => x.st.year)), 'num')}${td('Total', money(sum(rows, (x) => x.st.total)), 'num')}${td('', '')}</tr></tfoot>`;
         return chips + table([K.partyLabel, 'Téléphone', 'Dernière aide', 'Cette année#', 'Total reçu#', ''], partyRows(rows), foot);
       };
@@ -699,21 +723,22 @@ function makeRecoverSpace(K) {
         <div class="grid kpis">
           <div class="card kpi accent"><div class="label">Total reçu</div><div class="value">${money(st.total)}</div><div class="sub">${st.count} aide(s)</div></div>
           <div class="card kpi"><div class="label">Cette année</div><div class="value">${money(st.year)}</div><div class="sub">${today().slice(0, 4)}</div></div>
-          <div class="card kpi"><div class="label">Dernière aide</div><div class="value" style="font-size:20px">${st.last ? fmtDate(st.last) : '—'}</div><div class="sub">${esc(ptLabel(pt.type))}</div></div>
-          <div class="card kpi"><div class="label">${pt.type === 'teacher' ? 'Salaire mensuel' : pt.type === 'needy' ? 'Personnes au foyer' : 'Statut'}</div><div class="value" style="font-size:20px">${pt.type === 'teacher' ? money(pt.monthly) : pt.type === 'needy' ? esc(pt.family || '—') : pt.active === false ? 'Inactif' : 'Actif'}</div><div class="sub">${pt.active === false ? 'inactif' : 'actif'}</div></div>
+          <div class="card kpi"><div class="label">Dernière aide</div><div class="value" style="font-size:20px">${st.last ? fmtDate(st.last) : '—'}</div><div class="sub">${esc(ptLabels(pt))}</div></div>
+          <div class="card kpi"><div class="label">${ptHas(pt, 'teacher') ? 'Salaire mensuel' : ptHas(pt, 'needy') ? 'Personnes au foyer' : 'Statut'}</div><div class="value" style="font-size:20px">${ptHas(pt, 'teacher') ? money(pt.monthly) : ptHas(pt, 'needy') ? esc(pt.family || '—') : pt.active === false ? 'Inactif' : 'Actif'}</div><div class="sub">${pt.active === false ? 'inactif' : 'actif'}</div></div>
         </div>
         <div class="actions-row" style="margin-bottom:14px">
-          <button class="btn primary" data-action="${K.key}PartyAid" data-id="${id}">${icon('plus')} ${pt.type === 'teacher' ? 'Payer le salaire' : 'Nouvelle aide'}</button>
+          ${ptHas(pt, 'teacher') ? `<button class="btn primary" data-action="${K.key}PartyAid" data-id="${id}" data-kind="salary">${icon('pay')} Payer le salaire</button>` : ''}
+          <button class="btn ${ptHas(pt, 'teacher') ? '' : 'primary'}" data-action="${K.key}PartyAid" data-id="${id}" data-kind="aid">${icon('plus')} Nouvelle aide</button>
           <button class="btn" data-action="${K.key}Party" data-id="${id}">${icon('edit')} Modifier la fiche</button>
         </div>
         <div class="grid-2">
           <div class="card section"><h3>Fiche</h3>
             <dl class="info-list">
-              <dt>Type</dt><dd>${esc(ptLabel(pt.type))}</dd>
+              <dt>Type(s) d'aide</dt><dd>${ptBadges(pt)}</dd>
               <dt>Téléphone</dt><dd>${pt.phone ? `<a href="tel:${esc(pt.phone)}">${esc(pt.phone)}</a>` : '—'}</dd>
               <dt>Adresse</dt><dd>${esc(pt.address || '—')}</dd>
-              ${pt.type === 'needy' ? `<dt>Personnes au foyer</dt><dd>${esc(pt.family || '—')}</dd>` : ''}
-              ${pt.type === 'teacher' ? `<dt>Salaire mensuel</dt><dd>${money(pt.monthly)}</dd>` : ''}
+              ${ptHas(pt, 'needy') ? `<dt>Personnes au foyer</dt><dd>${esc(pt.family || '—')}</dd>` : ''}
+              ${ptHas(pt, 'teacher') ? `<dt>Salaire mensuel</dt><dd>${money(pt.monthly)}</dd>` : ''}
               ${pt.note ? `<dt>Situation / note</dt><dd>${esc(pt.note)}</dd>` : ''}
             </dl>
           </div>
@@ -727,13 +752,14 @@ function makeRecoverSpace(K) {
 
     function partyForm(id) {
       const pt = id ? pById(id) : null;
-      const d = pt || { name: '', type: K.partyTypes[0][0], phone: '', address: '', family: '', monthly: '', note: '', active: true };
+      const d = pt || { name: '', types: [AID_TYPES[0]], phone: '', address: '', family: '', monthly: '', note: '', active: true };
       const used = pt && pExps(pt.id).length;
       openModal({
         title: pt ? `Modifier — ${pt.name}` : `Nouveau ${K.partyLabel.toLowerCase()}`,
         body: `<div class="form-grid">
           ${field('Nom complet *', inp('name', d.name, 'required autocomplete="off"'), 'full')}
-          ${field('Type', sel('type', K.partyTypes.map(([k, l]) => [k, l]), d.type))}
+          <fieldset class="access-box full"><legend>Types d'aide (plusieurs possibles)</legend><div class="pt-checks">${AID_TYPES.map((k) => `<label class="check"><input type="checkbox" name="pt_${k}" ${ptHas(d, k) ? 'checked' : ''}> ${esc(ptLabel(k))}</label>`).join('')}</div>
+            <p class="hint" style="margin:6px 0 0">Ex. une famille nécessiteuse dont la maison est à rénover. Le salaire des enseignants est réservé aux enseignants, qui peuvent aussi recevoir les autres aides. Aucune case = « Autre ».</p></fieldset>
           ${field('Téléphone', inp('phone', d.phone, 'type="tel"'))}
           ${field('Adresse', inp('address', d.address), 'full')}
           <div class="p-needy">${field('Personnes au foyer', numInp('family', d.family, 'min="0" step="1"'))}</div>
@@ -743,18 +769,19 @@ function makeRecoverSpace(K) {
         </div>`,
         footExtra: pt ? `<button type="button" class="btn danger" data-action="${K.key}PartyDel" data-id="${pt.id}" ${used ? 'disabled title="Ce bénéficiaire a des aides : désactivez-le plutôt"' : ''}>${icon('trash')} Supprimer</button>` : '',
         onMount(form) {
-          const upd = () => { const t = form.elements.type.value; $('.p-needy', form).hidden = t !== 'needy'; $('.p-teacher', form).hidden = t !== 'teacher'; };
-          form.elements.type.addEventListener('change', upd); upd();
+          const upd = () => { $('.p-needy', form).hidden = !form.elements.pt_needy?.checked; $('.p-teacher', form).hidden = !form.elements.pt_teacher?.checked; };
+          form.addEventListener('change', upd); upd();
         },
         onSubmit(f) {
           const name = f.name.trim();
           if (!name) { toast('Le nom est obligatoire', 'bad'); return false; }
           if (parties().some((x) => x.id !== id && norm(x.name) === norm(name))) { toast('Ce nom existe déjà', 'bad'); return false; }
-          const rec = { name, type: f.type, phone: f.phone.trim(), address: f.address.trim(), family: f.family, monthly: num(f.monthly) || '', note: f.note.trim(), active: pt ? f.active === 'on' : true };
+          const types = AID_TYPES.filter((k) => f[`pt_${k}`] === 'on');
+          const rec = { name, phone: f.phone.trim(), address: f.address.trim(), family: f.family, monthly: num(f.monthly) || '', note: f.note.trim(), active: pt ? f.active === 'on' : true };
           if (pt) {
-            Object.assign(pt, rec);
+            Object.assign(pt, rec); setTypes(pt, types);
             for (const e of pExps(pt.id)) { e.supplier = name; if (e.txId) syncFarmExpTx(e); }
-          } else parties().push({ id: `${K.key}p-${partyKey(name)}-${uid().slice(-4)}`, createdAt: Date.now(), ...rec });
+          } else { const np = { id: `${K.key}p-${partyKey(name)}-${uid().slice(-4)}`, createdAt: Date.now(), ...rec }; setTypes(np, types); parties().push(np); }
           commit(); toast(`${K.partyLabel} enregistré`);
         },
       });
@@ -763,7 +790,7 @@ function makeRecoverSpace(K) {
     Object.assign(ROUTES, { [`${K.key}-parties`]: viewParties, [`${K.key}-party`]: (id) => viewParty(id) });
     Object.assign(ACTIONS, {
       [`${K.key}Party`]: (d) => partyForm(d.id),
-      [`${K.key}PartyAid`]: (d) => { const pt = pById(d.id); if (!pt) return; if (ensureFarmCats()) save(); farmExpForm(null, { party: pt.name, catId: defaultCat(pt), amount: pt.type === 'teacher' && pt.monthly ? pt.monthly : '' }); },
+      [`${K.key}PartyAid`]: (d) => { const pt = pById(d.id); if (!pt) return; if (ensureFarmCats()) save(); const kind = d.kind || (ptHas(pt, 'teacher') ? 'salary' : 'aid'); farmExpForm(null, { party: pt.name, catId: defaultCatFor(pt, kind), amount: kind === 'salary' && pt.monthly ? pt.monthly : '' }); },
       [`${K.key}PartyDel`]: (d) => {
         const pt = pById(d.id); if (!pt || pExps(pt.id).length) return;
         if (!confirm(`Supprimer « ${pt.name} » ?`)) return;

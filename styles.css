@@ -653,3 +653,4 @@ tr.rejected td.td-actions { text-decoration: none; opacity: 1; }
 .cat-pick .field[hidden] { display: none; }
 .sec-pick { flex-wrap: wrap; } .sec-pick button { flex: 1 1 40%; }
 .p-needy, .p-teacher { display: contents; } .p-needy[hidden], .p-teacher[hidden] { display: none; }
+.pt-checks { display: flex; flex-wrap: wrap; gap: 8px 18px; }
