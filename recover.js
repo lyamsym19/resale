@@ -8,8 +8,38 @@
 
 function makeRecoverSpace(K) {
   const FARM_MAX_DEPTH = 3;
-  const farmPayer = () => db.settings[`${K.key}Payer`] || K.payer;
-  const farmName = () => db.settings[`${K.key}Name`] || K.name;
+  /* ------------------------------ Plusieurs fermes ------------------------------ */
+  // K.unitColl : l'espace gère plusieurs unités (fermes), chacune avec sa comptabilité :
+  // ses dépenses, ses relevés, son caissier et ses remboursements. Les catégories sont communes.
+  const MULTI = !!K.unitColl;
+  const MAIN_UNIT = `${K.key}-main`; // les anciennes dépenses (sans unité) appartiennent à la première ferme
+  const UNIT_PREF = `resale-${K.key}-unit`;
+  function units() {
+    if (!MULTI) return [];
+    const c = db[K.unitColl];
+    if (!c.length) { c.push({ id: MAIN_UNIT, createdAt: Date.now(), name: db.settings[`${K.key}Name`] || K.name, payer: db.settings[`${K.key}Payer`] || K.payer, note: '', active: true }); save(); }
+    return c;
+  }
+  const unitOf = (x) => x?.unitId || MAIN_UNIT;
+  const unitById = (id) => byId(units(), id);
+  function curUnit() {
+    const all = units(); let id = '';
+    try { id = localStorage.getItem(UNIT_PREF) || ''; } catch {}
+    return all.find((u) => u.id === id && u.active !== false) || all.find((u) => u.active !== false) || all[0];
+  }
+  const setUnit = (id) => { try { localStorage.setItem(UNIT_PREF, id); } catch {} };
+  const inUnit = (x) => !MULTI || unitOf(x) === curUnit().id;
+  const EX = () => (MULTI ? db[K.exps].filter(inUnit) : db[K.exps]);
+  const RP = () => (MULTI ? db[K.reps].filter(inUnit) : db[K.reps]);
+  const farmPayer = () => (MULTI ? curUnit().payer || K.payer : db.settings[`${K.key}Payer`] || K.payer);
+  const farmName = () => (MULTI ? curUnit().name : db.settings[`${K.key}Name`] || K.name);
+  const unitName = (x) => (MULTI ? unitById(unitOf(x))?.name || K.name : farmName());
+  function unitBar() {
+    if (!MULTI) return '';
+    const act = units().filter((u) => u.active !== false), cur = curUnit();
+    return `<div class="unit-bar">${icon(SECTIONS[K.key].icon)}<div class="seg sm">${act.map((u) => `<button type="button" data-action="${K.key}Unit" data-id="${u.id}" class="${u.id === cur.id ? 'on' : ''}">${esc(u.name)}</button>`).join('')}</div>
+      <a class="small" href="#/${K.key}-units">${act.length > 1 ? 'Toutes les fermes' : '+ Ajouter une ferme'}</a></div>`;
+  }
 
   /* ------------------------------ Catégories ------------------------------ */
   const FARM_DEFAULT_CATS = [
@@ -67,7 +97,7 @@ function makeRecoverSpace(K) {
     return ['Brouillon', '', 'draft'];
   }
   const repLocked = (r) => r && (r.status !== 'draft' || (r.payments || []).length > 0);
-  const freeExpenses = () => db[K.exps].filter((e) => !e.reportId);
+  const freeExpenses = () => EX().filter((e) => !e.reportId);
   function expState(e) {
     const r = fRep(e);
     if (!r) return ['Non déclarée', 'warn', 'free'];
@@ -75,9 +105,14 @@ function makeRecoverSpace(K) {
     const st = repStatus(r);
     return st[2] === 'paid' ? ['Remboursée', 'ok', 'paid'] : [`Relevé ${r.number}`, 'info', 'pending'];
   }
-  const farmPending = () => round2(sum(freeExpenses(), (e) => num(e.amount)) + sum(db[K.reps], (r) => Math.max(0, repRest(r))));
+  const farmPending = () => round2(sum(freeExpenses(), (e) => num(e.amount)) + sum(RP(), (r) => Math.max(0, repRest(r))));
   function farmHomeStat() {
     const m = today().slice(0, 7);
+    if (MULTI) {
+      const all = db[K.exps], pend = sum(all.filter((e) => !e.reportId), (e) => num(e.amount)) + sum(db[K.reps], (r) => Math.max(0, repRest(r)));
+      const n = units().filter((u) => u.active !== false).length;
+      return `${n > 1 ? `${n} fermes · ` : ''}${money(sum(all.filter((e) => e.date.startsWith(m)), (e) => num(e.amount)))} ce mois · à récupérer ${money(pend)}`;
+    }
     return `${money(sum(db[K.exps].filter((e) => e.date.startsWith(m)), (e) => num(e.amount)))} ce mois · à récupérer ${money(farmPending())}`;
   }
   function nextReportNumber() {
@@ -99,13 +134,13 @@ function makeRecoverSpace(K) {
     const old = e.txId ? byId(db.transactions, e.txId) : null;
     if (!e.walletId) { if (old) db.transactions = db.transactions.filter((t) => t.id !== old.id); e.txId = ''; return; }
     // Pas de expCat : la dépense n'entre pas dans les dépenses du commerce
-    const rec = { date: e.date, type: 'out', walletId: e.walletId, amount: round2(num(e.amount)), [`${K.key}ExpId`]: e.id, expCat: '', expSub: '', category: `${K.txPrefix} › ${fcPath(e.catId)}`, note: [e.supplier, artName(e) && `artisan : ${artName(e)}`, e.note].filter(Boolean).join(' — ') };
+    const rec = { date: e.date, type: 'out', walletId: e.walletId, amount: round2(num(e.amount)), [`${K.key}ExpId`]: e.id, expCat: '', expSub: '', category: `${MULTI ? unitName(e) : K.txPrefix} › ${fcPath(e.catId)}`, note: [e.supplier, artName(e) && `artisan : ${artName(e)}`, e.note].filter(Boolean).join(' — ') };
     if (old) Object.assign(old, rec); else { addTx(rec); e.txId = db.transactions[db.transactions.length - 1].id; }
   }
   function syncFarmPayTx(r, p) {
     const old = p.txId ? byId(db.transactions, p.txId) : null;
     if (!p.walletId) { if (old) db.transactions = db.transactions.filter((t) => t.id !== old.id); p.txId = ''; return; }
-    const rec = { date: p.date, type: 'in', walletId: p.walletId, amount: round2(num(p.amount)), [`${K.key}ReportId`]: r.id, [`${K.key}PayId`]: p.id, category: `${K.refundLabel} (${r.payer || farmPayer()})`, note: `Relevé ${r.number}${p.note ? ` — ${p.note}` : ''}` };
+    const rec = { date: p.date, type: 'in', walletId: p.walletId, amount: round2(num(p.amount)), [`${K.key}ReportId`]: r.id, [`${K.key}PayId`]: p.id, category: `${K.refundLabel}${MULTI ? ` — ${unitName(r)}` : ''} (${r.payer || farmPayer()})`, note: `Relevé ${r.number}${p.note ? ` — ${p.note}` : ''}` };
     if (old) Object.assign(old, rec); else { addTx(rec); p.txId = db.transactions[db.transactions.length - 1].id; }
   }
 
@@ -143,13 +178,13 @@ function makeRecoverSpace(K) {
     if (ensureFarmCats()) save();
     const m = today().slice(0, 7), y = today().slice(0, 4);
     ui[`${K.key}_period`] ??= 'month';
-    const month = db[K.exps].filter((e) => e.date.startsWith(m)), year = db[K.exps].filter((e) => e.date.startsWith(y));
+    const month = EX().filter((e) => e.date.startsWith(m)), year = EX().filter((e) => e.date.startsWith(y));
     const free = freeExpenses(), freeT = sum(free, (e) => num(e.amount));
-    const open = db[K.reps].filter((r) => repRest(r) > EPS).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+    const open = RP().filter((r) => repRest(r) > EPS).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
     const waiting = sum(open, (r) => repRest(r));
-    const paidY = sum(db[K.reps], (r) => sum((r.payments || []).filter((p) => (p.date || '').startsWith(y)), (p) => num(p.amount)));
-    const period = { month: [month, fmtMonth(m)], year: [year, `année ${y}`], all: [db[K.exps], 'depuis le début'] }[ui[`${K.key}_period`]];
-    const html = `
+    const paidY = sum(RP(), (r) => sum((r.payments || []).filter((p) => (p.date || '').startsWith(y)), (p) => num(p.amount)));
+    const period = { month: [month, fmtMonth(m)], year: [year, `année ${y}`], all: [EX(), 'depuis le début'] }[ui[`${K.key}_period`]];
+    const html = `${unitBar()}
       <div class="grid kpis">
         <div class="card kpi accent"><div class="label">À récupérer</div><div class="value">${money(freeT + waiting)}</div><div class="sub">auprès de ${esc(farmPayer())}</div></div>
         <div class="card kpi"><div class="label">Dépenses — ${fmtMonth(m)}</div><div class="value">${money(sum(month, (e) => num(e.amount)))}</div><div class="sub">${month.length} dépense(s) · année : ${money(sum(year, (e) => num(e.amount)))}</div></div>
@@ -168,7 +203,7 @@ function makeRecoverSpace(K) {
         </div>
       </div>
       <div class="card section"><div class="section-head"><h3>Dernières dépenses</h3><a class="small" href="#/${K.key}-exp">Toutes les dépenses →</a></div>
-        ${db[K.exps].length ? table(['Date · catégorie', 'Description', 'Statut', 'Montant#', ''], expRows([...db[K.exps]].sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 8))) : empty('receipt', 'Aucune dépense pour le moment.', `<button class="btn primary" data-action="${K.key}Exp">${icon('plus')} Ajouter une dépense</button>`)}
+        ${EX().length ? table(['Date · catégorie', 'Description', 'Statut', 'Montant#', ''], expRows([...EX()].sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 8))) : empty('receipt', 'Aucune dépense pour le moment.', `<button class="btn primary" data-action="${K.key}Exp">${icon('plus')} Ajouter une dépense</button>`)}
       </div>`;
     return { title: farmName(), html, actions: `<button class="btn primary" data-action="${K.key}Exp">${icon('plus')}<span class="lbl">Dépense</span></button>` };
   }
@@ -176,16 +211,16 @@ function makeRecoverSpace(K) {
   function viewFarmExpenses() {
     if (ensureFarmCats()) save();
     ui[`${K.key}_q`] ??= ''; ui[`${K.key}_m`] ??= ''; ui[`${K.key}_c`] ??= ''; ui[`${K.key}_s`] ??= '';
-    const html = `<div class="toolbar">
+    const html = `${unitBar()}<div class="toolbar">
         <input class="search" type="search" placeholder="${K.partyLabel}${K.artisanColl ? ', artisan' : ''}, description…" data-filter="${K.key}_q" value="${esc(ui[`${K.key}_q`])}">
         <select data-filter="${K.key}_c">${opts(fcOptions(), ui[`${K.key}_c`])}</select>
         <select data-filter="${K.key}_s">${opts([['', 'Tous les statuts'], ['free', 'Non déclarées'], ['pending', 'En attente de remboursement'], ['paid', 'Remboursées'], ['rejected', 'Refusées']], ui[`${K.key}_s`])}</select>
         <input type="month" data-filter="${K.key}_m" value="${esc(ui[`${K.key}_m`])}" title="Mois">
       </div><div id="list"></div>`;
     const list = () => {
-      if (!db[K.exps].length) return empty('receipt', 'Aucune dépense pour le moment.', `<button class="btn primary" data-action="${K.key}Exp">${icon('plus')} Ajouter une dépense</button>`);
+      if (!EX().length) return empty('receipt', 'Aucune dépense pour le moment.', `<button class="btn primary" data-action="${K.key}Exp">${icon('plus')} Ajouter une dépense</button>`);
       const q = norm(ui[`${K.key}_q`]), sub = ui[`${K.key}_c`] ? fcSubtree(ui[`${K.key}_c`]) : null;
-      const rows = db[K.exps].filter((e) => (!ui[`${K.key}_m`] || e.date.startsWith(ui[`${K.key}_m`])) && (!sub || sub.has(e.catId)) && (!ui[`${K.key}_s`] || expState(e)[2] === ui[`${K.key}_s`])
+      const rows = EX().filter((e) => (!ui[`${K.key}_m`] || e.date.startsWith(ui[`${K.key}_m`])) && (!sub || sub.has(e.catId)) && (!ui[`${K.key}_s`] || expState(e)[2] === ui[`${K.key}_s`])
         && (!q || norm(`${e.supplier} ${artName(e)} ${e.note} ${fcPath(e.catId)}`).includes(q)))
         .sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || 0) - (a.createdAt || 0));
       if (!rows.length) return empty('eye', 'Aucun résultat pour ces filtres.');
@@ -208,8 +243,8 @@ function makeRecoverSpace(K) {
   }
 
   function viewFarmReports() {
-    const rows = [...db[K.reps]].sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || 0) - (a.createdAt || 0));
-    const html = `
+    const rows = [...RP()].sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || 0) - (a.createdAt || 0));
+    const html = `${unitBar()}
       <div class="chips"><div class="chip">Total des relevés<b>${money(sum(rows, repTotal))}</b></div><div class="chip">Remboursé<b class="pos">${money(sum(rows, repPaid))}</b></div><div class="chip">Reste à recevoir<b class="neg">${money(sum(rows, (r) => Math.max(0, repRest(r))))}</b></div><div class="chip">Hors relevé<b>${money(sum(freeExpenses(), (e) => num(e.amount)))}</b></div></div>
       <div class="quick quick-2">
         <button class="btn primary" data-action="${K.key}ReportNew">${icon('file')} Nouveau relevé</button>
@@ -228,7 +263,7 @@ function makeRecoverSpace(K) {
     const [l, c, st] = repStatus(r), ex = repExpenses(r), counted = ex.filter(fCounted), rej = ex.filter((e) => e.rejected);
     const draft = r.status === 'draft' && !(r.payments || []).length;
     const html = `
-      <p><a href="#/${K.key}-reports" class="small">← Relevés</a></p>
+      <p><a href="#/${K.key}-reports" class="small">← Relevés</a>${MULTI ? ` · <span class="badge">${esc(unitName(r))}</span>` : ''}</p>
       <div class="grid kpis">
         <div class="card kpi accent"><div class="label">Total à rembourser</div><div class="value">${money(repTotal(r))}</div><div class="sub">${counted.length} dépense(s)${rej.length ? ` · ${rej.length} refusée(s)` : ''}</div></div>
         <div class="card kpi"><div class="label">Remboursé</div><div class="value pos">${money(repPaid(r))}</div><div class="sub">${(r.payments || []).length} paiement(s)</div></div>
@@ -266,7 +301,7 @@ function makeRecoverSpace(K) {
 
   function viewFarmCats() {
     if (ensureFarmCats()) save();
-    const { t } = catTotals(db[K.exps]);
+    const { t } = catTotals(EX());
     const node = (c, lvl) => {
       const kids = fcKids(c.id), used = [...fcSubtree(c.id)].some((id) => db[K.exps].some((e) => e.catId === id));
       return `<div class="fc-node lvl${lvl}">
@@ -359,12 +394,13 @@ function makeRecoverSpace(K) {
     const e = id ? byId(db[K.exps], id) : null;
     const r = e && fRep(e), locked = repLocked(r);
     const d = e || { date: today(), amount: preset.amount || '', catId: preset.catId || ui[`${K.key}_lastCat`] || '', supplier: preset.party || '', artisanId: preset.artisanId || '', jobId: preset.jobId || '', note: '', walletId: ui[`${K.key}_lastWallet`] ?? '' };
-    const suppliers = [...new Set([...(K.partyColl ? db[K.partyColl].filter((x) => x.active !== false).map((x) => x.name) : []), ...db[K.exps].map((x) => x.supplier)].filter(Boolean))].sort((a, b) => a.localeCompare(b, 'fr'));
+    const suppliers = [...new Set([...(K.partyColl ? db[K.partyColl].filter((x) => x.active !== false).map((x) => x.name) : []), ...EX().map((x) => x.supplier)].filter(Boolean))].sort((a, b) => a.localeCompare(b, 'fr'));
     openModal({
       title: e ? (locked ? 'Dépense (relevé envoyé)' : 'Modifier la dépense') : K.L.newExp,
       readOnly: locked,
       body: `${locked ? `<p class="banner warn">${icon('lock')}<span>Cette dépense est dans le relevé <b>${esc(r.number)}</b> (${repStatus(r)[0].toLowerCase()}). Repassez le relevé en brouillon pour la modifier.</span></p>` : ''}
       <fieldset ${locked ? 'disabled' : ''} style="border:0;padding:0;margin:0"><div class="form-grid">
+        ${MULTI && units().filter((u) => u.active !== false).length > 1 ? field('Ferme', sel('unitId', units().filter((u) => u.active !== false || u.id === unitOf(e)).map((u) => [u.id, u.name]), e ? unitOf(e) : curUnit().id) + (e?.reportId ? '<span class="hint">dans un relevé : ferme non modifiable</span>' : ''), 'full') : ''}
         ${field('Date', inp('date', d.date, 'type="date" required'))}
         ${field('Montant *', numInp('amount', d.amount, 'min="0.01" required'))}
         ${catPickerHtml(d.catId)}
@@ -381,6 +417,11 @@ function makeRecoverSpace(K) {
         if (amount <= 0) { toast('Montant invalide', 'bad'); return false; }
         if (!f.catId) { toast('Choisissez une catégorie', 'bad'); return false; }
         const rec = { date: f.date || today(), amount, catId: f.catId, supplier: f.supplier.trim(), note: f.note.trim(), walletId: f.walletId || '' };
+        if (MULTI && f.unitId) {
+          if (e?.reportId && f.unitId !== unitOf(e)) { toast('Dépense dans un relevé : retirez-la du relevé pour changer de ferme', 'bad'); return false; }
+          rec.unitId = f.unitId;
+          if (f.unitId !== curUnit().id) setTimeout(() => toast(`Enregistrée dans « ${unitById(f.unitId)?.name} »`), 1200);
+        }
         if (K.artisanColl && !applyJob(rec, f, e)) return false;
         if (K.partyColl && rec.supplier && !checkPartyType(rec.supplier, rec.catId)) return false;
         if (K.partyColl) {
@@ -394,7 +435,7 @@ function makeRecoverSpace(K) {
           if (db[K.artisanColl].length > before) setTimeout(() => toast(`Nouvel artisan ajouté : ${ar.name}${ar.trade ? ` (${ar.trade})` : ''}`), 2000);
         }
         let x = e;
-        if (x) Object.assign(x, rec); else { x = { id: uid(), createdAt: Date.now(), reportId: '', rejected: false, txId: '', ...rec }; db[K.exps].push(x); }
+        if (x) Object.assign(x, rec); else { x = { id: uid(), createdAt: Date.now(), reportId: '', rejected: false, txId: '', ...(MULTI ? { unitId: curUnit().id } : {}), ...rec }; db[K.exps].push(x); }
         syncFarmExpTx(x);
         ui[`${K.key}_lastCat`] = f.catId; ui[`${K.key}_lastWallet`] = f.walletId || '';
         commit(); toast(e ? 'Dépense modifiée' : `Dépense enregistrée : ${moneyTxt(amount)}`);
@@ -444,7 +485,7 @@ function makeRecoverSpace(K) {
         if (!ids.length) { toast('Cochez au moins une dépense', 'bad'); return false; }
         let rep = r;
         if (!rep) {
-          rep = { id: uid(), createdAt: Date.now(), number: nextReportNumber(), date: today(), from: f.from, to: f.to, payer: (f.payer || '').trim() || farmPayer(), status: 'draft', sentAt: '', verifiedAt: '', payments: [], note: f.note };
+          rep = { id: uid(), createdAt: Date.now(), number: nextReportNumber(), date: today(), from: f.from, to: f.to, ...(MULTI ? { unitId: curUnit().id } : {}), payer: (f.payer || '').trim() || farmPayer(), status: 'draft', sentAt: '', verifiedAt: '', payments: [], note: f.note };
           db[K.reps].push(rep);
         } else {
           if (f.from && (!rep.from || f.from < rep.from)) rep.from = f.from;
@@ -458,7 +499,7 @@ function makeRecoverSpace(K) {
   }
 
   function farmPayForm(reportId) {
-    const open = db[K.reps].filter((r) => repRest(r) > EPS).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+    const open = RP().filter((r) => repRest(r) > EPS).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
     if (!open.length) return toast(freeExpenses().length ? "Créez d'abord un relevé avec vos dépenses" : 'Aucun relevé en attente de remboursement', 'warn');
     const def = reportId && open.some((r) => r.id === reportId) ? reportId : open[0].id;
     openModal({
@@ -497,7 +538,12 @@ function makeRecoverSpace(K) {
         ${field(K.L.nameField, inp('farmName', farmName()), 'full')}
         ${field(`Remboursé par (${K.payerRole})`, inp(`${K.key}Payer`, farmPayer()), 'full')}
       </div>`,
-      onSubmit(f) { db.settings[`${K.key}Name`] = f.farmName.trim() || K.name; db.settings[`${K.key}Payer`] = f.farmPayer.trim() || K.payer; commit(); toast('Réglages enregistrés'); },
+      onSubmit(f) {
+        const name = f.farmName.trim() || K.name, payer = f[`${K.key}Payer`].trim() || K.payer;
+        if (MULTI) { const u = curUnit(); u.name = name; u.payer = payer; for (const e of db[K.exps]) if (e.txId && unitOf(e) === u.id) syncFarmExpTx(e); }
+        else { db.settings[`${K.key}Name`] = name; db.settings[`${K.key}Payer`] = payer; }
+        commit(); toast('Réglages enregistrés');
+      },
     });
   }
 
@@ -511,7 +557,7 @@ function makeRecoverSpace(K) {
     if (none > 0) sumRows.push(`<tr class="lv0"><td>(sans catégorie)</td><td class="num">${money(none)}</td></tr>`);
     return `<div class="p-page farm-print">
       <div class="p-head">
-        <div><h1>${esc(farmName())}</h1>${[S.company !== farmName() ? S.company : '', S.address, S.phone].filter(Boolean).map((x) => `<div>${esc(x)}</div>`).join('')}</div>
+        <div><h1>${esc(unitName(r))}</h1>${[S.company !== unitName(r) ? S.company : '', S.address, S.phone].filter(Boolean).map((x) => `<div>${esc(x)}</div>`).join('')}</div>
         <div style="text-align:right"><h1>${K.L.printTitle}</h1><div>N° <b>${esc(r.number)}</b></div><div>Date : ${fmtDate(r.date)}</div>${r.from || r.to ? `<div>Période : ${r.from ? fmtDate(r.from) : '…'} au ${r.to ? fmtDate(r.to) : '…'}</div>` : ''}</div>
       </div>
       <div class="p-box"><b>À l'attention de :</b> ${esc(r.payer || farmPayer())} — ${K.payerRole}<div>Objet : ${K.L.object}</div>${r.note ? `<div>${esc(r.note)}</div>` : ''}</div>
@@ -535,7 +581,7 @@ function makeRecoverSpace(K) {
   function farmReportText(r) {
     const { t } = catTotals(repExpenses(r).filter(fCounted));
     const lines = fcKids('').filter((c) => t[c.id]).map((c) => `• ${c.name} : ${moneyTxt(t[c.id])}`);
-    return `${farmName()} — ${K.L.printTitle} ${r.number}\n${r.from || r.to ? `Période : ${r.from ? fmtDate(r.from) : '…'} au ${r.to ? fmtDate(r.to) : '…'}\n` : ''}À l'attention de : ${r.payer || farmPayer()}\n\n${lines.join('\n')}\n\nTotal à rembourser : ${moneyTxt(repTotal(r))}${repPaid(r) ? `\nDéjà remboursé : ${moneyTxt(repPaid(r))}\nReste : ${moneyTxt(repRest(r))}` : ''}`;
+    return `${unitName(r)} — ${K.L.printTitle} ${r.number}\n${r.from || r.to ? `Période : ${r.from ? fmtDate(r.from) : '…'} au ${r.to ? fmtDate(r.to) : '…'}\n` : ''}À l'attention de : ${r.payer || farmPayer()}\n\n${lines.join('\n')}\n\nTotal à rembourser : ${moneyTxt(repTotal(r))}${repPaid(r) ? `\nDéjà remboursé : ${moneyTxt(repPaid(r))}\nReste : ${moneyTxt(repRest(r))}` : ''}`;
   }
   function farmReportCsvFile(r) {
     const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`, n = (v) => String(round2(num(v))).replace('.', ',');
@@ -619,6 +665,74 @@ function makeRecoverSpace(K) {
     [`${K.key}ReportShare`]: (d) => { const r = byId(db[K.reps], d.id); if (r) farmReportShare(r); },
     [`${K.key}ReportCsv`]: (d) => { const r = byId(db[K.reps], d.id); if (r) { downloadFile(farmReportCsvFile(r)); toast('Fichier Excel (CSV) téléchargé'); } },
   });
+
+  /* ------------------------------ Fermes (liste) ------------------------------ */
+  if (MULTI) {
+    const uStats = (u) => {
+      const ex = db[K.exps].filter((e) => unitOf(e) === u.id), rp = db[K.reps].filter((r) => unitOf(r) === u.id);
+      const m = today().slice(0, 7), y = today().slice(0, 4);
+      const free = sum(ex.filter((e) => !e.reportId), (e) => num(e.amount)), wait = sum(rp, (r) => Math.max(0, repRest(r)));
+      return { n: ex.length, month: sum(ex.filter((e) => e.date.startsWith(m)), (e) => num(e.amount)), year: sum(ex.filter((e) => e.date.startsWith(y)), (e) => num(e.amount)), free, wait, pending: free + wait, refunded: sum(rp, repPaid), reps: rp.length };
+    };
+    function viewUnits() {
+      const all = units(), cur = curUnit();
+      const rows = all.map((u) => ({ u, s: uStats(u) })).sort((a, b) => (a.u.active === false) - (b.u.active === false) || a.u.name.localeCompare(b.u.name, 'fr'));
+      const act = rows.filter((x) => x.u.active !== false);
+      const html = `
+        <div class="chips"><div class="chip">Fermes<b>${act.length}</b></div><div class="chip">Dépenses ${today().slice(0, 4)}<b>${money(sum(act, (x) => x.s.year))}</b></div><div class="chip">À récupérer (total)<b class="neg">${money(sum(act, (x) => x.s.pending))}</b></div><div class="chip">Remboursé<b class="pos">${money(sum(act, (x) => x.s.refunded))}</b></div></div>
+        <div class="unit-grid">${rows.map(({ u, s }) => `<div class="card unit-tile ${u.id === cur.id ? 'cur' : ''} ${u.active === false ? 'off' : ''}">
+          <div class="section-head"><b>${esc(u.name)}</b>${u.id === cur.id ? '<span class="badge info">ferme ouverte</span>' : u.active === false ? '<span class="badge bad">inactive</span>' : ''}</div>
+          <div class="muted small">Remboursée par ${esc(u.payer || K.payer)}${u.note ? ` · ${esc(u.note)}` : ''}</div>
+          <div class="unit-nums">
+            <div><span>Ce mois</span><b>${money(s.month)}</b></div>
+            <div><span>Année</span><b>${money(s.year)}</b></div>
+            <div><span>À récupérer</span><b class="${s.pending > EPS ? 'neg' : ''}">${money(s.pending)}</b></div>
+            <div><span>Hors relevé</span><b>${money(s.free)}</b></div>
+          </div>
+          <div class="actions-row" style="margin-top:10px">
+            ${u.active !== false ? `<button class="btn sm primary" data-action="${K.key}UnitOpen" data-id="${u.id}">${icon('eye')} Ouvrir</button>` : ''}
+            <button class="btn sm" data-action="${K.key}UnitEdit" data-id="${u.id}">${icon('edit')} Modifier</button>
+          </div></div>`).join('')}</div>
+        <p class="hint">Chaque ferme a sa propre comptabilité : ses dépenses, ses relevés, son caissier et ses remboursements. Les catégories de dépenses sont communes à toutes les fermes.</p>`;
+      return { title: 'Fermes', html, actions: `<button class="btn primary" data-action="${K.key}UnitEdit">${icon('plus')}<span class="lbl">Ferme</span></button>` };
+    }
+    function unitForm(id) {
+      const u = id ? unitById(id) : null;
+      const s = u ? uStats(u) : null, used = s && (s.n || s.reps);
+      openModal({
+        title: u ? `Modifier — ${u.name}` : 'Nouvelle ferme',
+        body: `<div class="form-grid">
+          ${field('Nom de la ferme *', inp('name', u?.name || '', 'required autocomplete="off" placeholder="ex. Ferme de Bouira"'), 'full')}
+          ${field(`Remboursée par (${K.payerRole})`, inp('payer', u?.payer || K.payer), 'full')}
+          ${field('Note', inp('note', u?.note || '', 'placeholder="ex. lieu, superficie, élevage…"'), 'full')}
+          ${u ? `<label class="check"><input type="checkbox" name="active" ${u.active !== false ? 'checked' : ''}> Active</label>` : ''}
+        </div>`,
+        footExtra: u ? `<button type="button" class="btn danger" data-action="${K.key}UnitDel" data-id="${u.id}" ${used || units().length < 2 ? `disabled title="${used ? 'Cette ferme a des dépenses ou des relevés : désactivez-la plutôt' : 'Il faut au moins une ferme'}"` : ''}>${icon('trash')} Supprimer</button>` : '',
+        onSubmit(f) {
+          const name = f.name.trim();
+          if (!name) { toast('Le nom est obligatoire', 'bad'); return false; }
+          if (units().some((x) => x.id !== id && norm(x.name) === norm(name))) { toast('Cette ferme existe déjà', 'bad'); return false; }
+          const rec = { name, payer: f.payer.trim() || K.payer, note: f.note.trim(), active: u ? f.active === 'on' : true };
+          if (u && !rec.active && units().filter((x) => x.active !== false && x.id !== u.id).length === 0) { toast('Il faut au moins une ferme active', 'bad'); return false; }
+          if (u) { const renamed = u.name !== name; Object.assign(u, rec); if (renamed) for (const e of db[K.exps]) if (e.txId && unitOf(e) === u.id) syncFarmExpTx(e); }
+          else { const nu = { id: uid(), createdAt: Date.now(), ...rec }; units().push(nu); setUnit(nu.id); }
+          commit(); toast(u ? 'Ferme modifiée' : `Ferme « ${name} » créée et ouverte`);
+        },
+      });
+    }
+    ROUTES[`${K.key}-units`] = viewUnits;
+    Object.assign(ACTIONS, {
+      [`${K.key}Unit`]: (d) => { if (!unitById(d.id)) return; setUnit(d.id); render(); toast(`Ferme ouverte : ${unitById(d.id).name}`); },
+      [`${K.key}UnitOpen`]: (d) => { if (!unitById(d.id)) return; setUnit(d.id); go(`#/${K.key}`); },
+      [`${K.key}UnitEdit`]: (d) => unitForm(d.id),
+      [`${K.key}UnitDel`]: (d) => {
+        const u = unitById(d.id); if (!u || units().length < 2) return;
+        const s = uStats(u); if (s.n || s.reps) return;
+        if (!confirm(`Supprimer la ferme « ${u.name} » ?`)) return;
+        db[K.unitColl] = units().filter((x) => x.id !== u.id); closeModal(); commit(); go(`#/${K.key}-units`);
+      },
+    });
+  }
 
   /* ------------------------------ Bénéficiaires ------------------------------ */
   function partyPrintSummary() { return ''; }
@@ -1261,7 +1375,7 @@ function makeRecoverSpace(K) {
 
 makeRecoverSpace({
   key: 'farm', name: 'Ferme', payer: 'IBN AOUF', payerRole: "caissier de l'entreprise", who: 'le caissier', whoTo: 'au caissier',
-  cats_coll: 'farmCats', exps: 'farmExpenses', reps: 'farmReports', catPrefix: 'fc', numPrefix: 'REL',
+  cats_coll: 'farmCats', exps: 'farmExpenses', reps: 'farmReports', catPrefix: 'fc', numPrefix: 'REL', unitColl: 'farms',
   txPrefix: 'Ferme', refundLabel: 'Remboursement ferme', partyLabel: 'Fournisseur / bénéficiaire', notePh: "ex. 20 sacs d'orge, facture n°…",
   L: { exps: 'Dépenses de la ferme', newExp: 'Nouvelle dépense de la ferme', cats: 'Catégories de la ferme', settings: 'Réglages de la ferme', nameField: 'Nom de la ferme', printTitle: 'Relevé de dépenses', object: 'remboursement des dépenses de la ferme avancées' },
 });

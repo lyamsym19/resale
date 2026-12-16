@@ -27,8 +27,8 @@ const SECTIONS = {
     bottom: [['staff', 'Accueil', 'home'], ['staff-emps', 'Employés', 'users'], ['staff-ops', 'Mouvements', 'layers'], ['staff-credits', 'Crédits', 'pay']],
   },
   farm: {
-    name: 'Ferme', sub: 'Dépenses de la ferme, relevés et remboursements (caissier)', icon: 'leaf', home: 'farm',
-    nav: [['farm', 'Tableau de bord', 'home'], ['farm-exp', 'Dépenses', 'receipt'], ['farm-reports', 'Relevés & remboursements', 'file'], ['farm-cats', 'Catégories', 'layers'], ['settings', 'Paramètres', 'settings']],
+    name: 'Fermes', sub: 'Dépenses de chaque ferme, relevés et remboursements (caissier)', icon: 'leaf', home: 'farm',
+    nav: [['farm', 'Tableau de bord', 'home'], ['farm-units', 'Fermes', 'leaf'], ['farm-exp', 'Dépenses', 'receipt'], ['farm-reports', 'Relevés & remboursements', 'file'], ['farm-cats', 'Catégories', 'layers'], ['settings', 'Paramètres', 'settings']],
     bottom: [['farm', 'Accueil', 'home'], ['farm-exp', 'Dépenses', 'receipt'], ['farm-reports', 'Relevés', 'file'], ['farm-cats', 'Catégories', 'layers']],
   },
   zakat: {
