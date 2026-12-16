@@ -140,6 +140,8 @@ function makeRecoverSpace(K) {
           <div class="lp-row2">${field('Imprimante Windows', sel('pprinter', [], ''))}<button type="button" class="btn lp-swap" id="lpRefresh" title="Rechercher les imprimantes">↻</button></div>
           <div class="lp-row2">${field('Langage', sel('plang', [['tspl', 'TSPL — étiquettes (Xprinter, TSC…)'], ['escpos', 'ESC/POS — tickets de caisse'], ['driver', 'Pilote Windows (autres imprimantes)']], 'tspl'))}<span class="lp-gapf">${field('Espace entre étiquettes (mm)', numInp('pgap', 2, 'min="0" max="20"'))}</span></div>
           <div class="lp-status"><span id="lpPcState"></span></div></div>
+        <div class="full lp-off"><div class="lp-row2">${field('Décalage horizontal (mm)', numInp('pox', 0, 'min="-15" max="15" step="0.5"'))}${field('Décalage vertical (mm)', numInp('poy', 0, 'min="-15" max="15" step="0.5"'))}</div>
+          <span class="hint">Si l'impression sort décalée : négatif = vers la gauche / le haut, positif = vers la droite / le bas. Ex. texte coupé à droite → −3.</span></div>
         <div class="full lp-prev-wrap"><span class="hint" id="lpPrevTxt"></span><div class="lp-prev" id="lpPrev"></div></div>
         <div class="full lp-acts"><button type="button" class="btn" id="lpNew">${icon('plus')} Nouveau profil</button><button type="button" class="btn danger ghost" id="lpDel">${icon('trash')}</button><span class="spacer"></span><button type="button" class="btn primary" id="lpSave">✓ Enregistrer le profil</button></div>
       </div>
@@ -189,12 +191,14 @@ function makeRecoverSpace(K) {
             <button type="button" class="icon-btn lp-edit" data-id="${p.id}" title="Modifier">${icon('edit')}</button></div>`).join('');
         };
         const vals = () => ({ name: form.pname.value.trim(), w: Math.round(parseFloat(form.pw.value) * 10) / 10, h: Math.round(parseFloat(form.ph.value) * 10) / 10, out: form.pout.value,
+          ...(['pc', 'bt'].includes(form.pout.value) ? { ox: Math.min(15, Math.max(-15, parseFloat(form.pox.value) || 0)), oy: Math.min(15, Math.max(-15, parseFloat(form.poy.value) || 0)) } : {}),
           ...(form.pout.value === 'pc' ? { printer: form.pprinter.value, lang: form.plang.value, gap: Math.min(20, Math.max(0, parseFloat(form.pgap.value) || 0)) } : {}) });
         const show = () => {
           const o = form.pout.value;
           dlg.querySelectorAll('.lp-bt').forEach((x) => (x.hidden = o !== 'bt'));
           dlg.querySelectorAll('.lp-sys').forEach((x) => (x.hidden = o === 'bt' || o === 'pc'));
           dlg.querySelectorAll('.lp-pc').forEach((x) => (x.hidden = o !== 'pc'));
+          q('.lp-off').hidden = !['pc', 'bt'].includes(o);
           if (o === 'pc' && !printers) refresh();
           q('.lp-wh').hidden = o === 'a4';
           preview();
@@ -203,7 +207,7 @@ function makeRecoverSpace(K) {
           const v = vals(), box = q('#lpPrev'), t = q('#lpPrevTxt');
           if (v.out === 'a4') { box.innerHTML = ''; t.textContent = 'Planche A4 : 24 étiquettes par feuille.'; return; }
           if (!(v.w >= 10 && v.h >= 10)) { box.innerHTML = ''; t.textContent = ''; return; }
-          const p = { w: v.w, h: v.h }, cv = LabelPrinter.canvas(sample, ...LabelPrinter.dotsOf(p));
+          const p = { w: v.w, h: v.h, ox: v.ox, oy: v.oy }, cv = LabelPrinter.shifted(sample, p, ...LabelPrinter.dotsOf(p));
           const k = Math.min(260 / v.w, 150 / v.h);
           cv.style.width = `${Math.round(v.w * k)}px`; cv.style.height = `${Math.round(v.h * k)}px`;
           box.replaceChildren(cv);
@@ -216,7 +220,7 @@ function makeRecoverSpace(K) {
           form.pname.value = p ? p.name : '';
           form.pw.value = p ? p.w : 50; form.ph.value = p ? p.h : 30;
           form.pout.value = p ? p.out : (['bt', 'pc'].includes(LabelPrinter.profile().out) ? LabelPrinter.profile().out : 'system');
-          wantPrinter = p?.printer || ''; form.plang.value = p?.lang || 'tspl'; form.pgap.value = p?.gap ?? 2;
+          wantPrinter = p?.printer || ''; form.plang.value = p?.lang || 'tspl'; form.pgap.value = p?.gap ?? 2; form.pox.value = p?.ox ?? 0; form.poy.value = p?.oy ?? 0;
           if (printers) fillPrinters(); else gapShow();
           q('#lpDel').hidden = !p || list().length < 2;
           renderList(); show();
@@ -247,7 +251,7 @@ function makeRecoverSpace(K) {
           load(LabelPrinter.profile().id); toast('Profil supprimé');
         });
         q('#lpSave').addEventListener('click', () => { if (saveProfile()) { load(editId); toast('Profil enregistré'); } });
-        ['pw', 'ph'].forEach((n) => form[n].addEventListener('input', preview));
+        ['pw', 'ph', 'pox', 'poy'].forEach((n) => form[n].addEventListener('input', preview));
         form.pout.addEventListener('change', show);
         form.pprinter.addEventListener('change', () => { wantPrinter = form.pprinter.value; form.plang.value = LabelPrinter.guessLang(wantPrinter); gapShow(); });
         form.plang.addEventListener('change', gapShow);

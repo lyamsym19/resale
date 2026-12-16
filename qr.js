@@ -278,7 +278,16 @@ const LabelPrinter = (() => {
       if (nr) { await c.writeValueWithoutResponse(part); await new Promise((r) => setTimeout(r, 10)); } else await c.writeValue(part);
     }
   }
-  const btPrint = (d) => btSend(escpos(canvas(d, ...dotsOf())));
+  // Ticket avec le décalage du profil (mm, + = vers la droite / le bas) : le contenu reste entier sur l'étiquette
+  function shifted(d, p, W, H) {
+    const k = W / p.w, ox = Math.round((p.ox || 0) * k), oy = Math.round((p.oy || 0) * k);
+    if (!ox && !oy) return canvas(d, W, H);
+    const inner = canvas(d, Math.max(32, W - Math.abs(ox)), Math.max(32, H - Math.abs(oy)));
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.drawImage(inner, Math.max(0, ox), Math.max(0, oy));
+    return c;
+  }
+  const btPrint = (d) => { const p = profile(); return btSend(escpos(shifted(d, p, ...dotsOf(p)))); };
 
   // Imprimante branchée sur le PC : passe par le relais local (print-bridge.js, lancé avec imprimante-relais.cmd)
   const BRIDGE = 'http://127.0.0.1:5181';
@@ -320,14 +329,14 @@ const LabelPrinter = (() => {
   async function pcPrint(d, p = profile(), copies = 1) {
     if (!p.printer) throw new Error('choisissez l\'imprimante dans le profil');
     const lang = p.lang || guessLang(p.printer);
-    if (lang === 'driver') { const cv = canvas(d, Math.round(p.w * 8), Math.round(p.h * 8)); return bridge('/print', { printer: p.printer, w: p.w, h: p.h, copies, png: cv.toDataURL('image/png') }); }
+    if (lang === 'driver') { const cv = shifted(d, p, Math.round(p.w * 8), Math.round(p.h * 8)); return bridge('/print', { printer: p.printer, w: p.w, h: p.h, copies, png: cv.toDataURL('image/png') }); }
     let bytes;
-    if (lang === 'escpos') { const one = escpos(canvas(d, ...dotsOf(p))); bytes = new Uint8Array(one.length * copies); for (let k = 0; k < copies; k++) bytes.set(one, k * one.length); }
-    else bytes = tspl(canvas(d, Math.round(p.w * 8), Math.round(p.h * 8)), p, copies);
+    if (lang === 'escpos') { const one = escpos(shifted(d, p, ...dotsOf(p))); bytes = new Uint8Array(one.length * copies); for (let k = 0; k < copies; k++) bytes.set(one, k * one.length); }
+    else bytes = tspl(shifted(d, p, Math.round(p.w * 8), Math.round(p.h * 8)), p, copies);
     return bridge('/print', { printer: p.printer, w: p.w, h: p.h, copies, raw: b64(bytes) });
   }
   const isConnected = () => !!(bt.ch && bt.dev?.gatt.connected);
-  return { cfg, setCfg, OUTS, profiles, profile, size, layout, orient, dotsOf, canvas, escpos, tspl, btConnect, btPrint, isConnected, pcPrinters, pcPrint, guessLang, lnaState };
+  return { cfg, setCfg, OUTS, profiles, profile, size, layout, orient, dotsOf, canvas, escpos, tspl, btConnect, btPrint, isConnected, pcPrinters, pcPrint, guessLang, lnaState, shifted };
 })();
 
 // Carte « Imprimantes d'étiquettes » des Paramètres
