@@ -218,7 +218,7 @@ function makeRecoverSpace(K) {
         <input type="month" data-filter="${K.key}_m" value="${esc(ui[`${K.key}_m`])}" title="Mois">
       </div><div id="list"></div>`;
     const list = () => {
-      if (!EX().length) return empty('receipt', 'Aucune dépense pour le moment.', `<button class="btn primary" data-action="${K.key}Exp">${icon('plus')} Ajouter une dépense</button>`);
+      if (!EX().length) return empty('receipt', 'Aucune dépense pour le moment.', `<button class="btn primary" data-action="${K.key}Exp">${icon('plus')} Ajouter une dépense</button> <button class="btn" data-action="${K.key}Import">${icon('upload')} Importer depuis Excel</button>`);
       const q = norm(ui[`${K.key}_q`]), sub = ui[`${K.key}_c`] ? fcSubtree(ui[`${K.key}_c`]) : null;
       const rows = EX().filter((e) => (!ui[`${K.key}_m`] || e.date.startsWith(ui[`${K.key}_m`])) && (!sub || sub.has(e.catId)) && (!ui[`${K.key}_s`] || expState(e)[2] === ui[`${K.key}_s`])
         && (!q || norm(`${e.supplier} ${artName(e)} ${e.note} ${fcPath(e.catId)}`).includes(q)))
@@ -229,7 +229,7 @@ function makeRecoverSpace(K) {
       const foot = `<tfoot><tr>${td('', `${rows.length} dépense(s)`, 'td-main')}${td('', '')}${td('', '')}${td('Total', money(sum(rows, (e) => num(e.amount))), 'num')}${td('', '')}</tr></tfoot>`;
       return chips + (ui[`${K.key}_c`] ? `<div class="card section"><h3>Détail — ${esc(fcPath(ui[`${K.key}_c`]))}</h3>${catTree(rows, ui[`${K.key}_c`])}</div>` : '') + table(['Date · catégorie', 'Description', 'Statut', 'Montant#', ''], expRows(rows), foot);
     };
-    return { title: K.L.exps, html, list, actions: `<button class="btn" data-action="${K.key}ReportNew" title="Préparer un relevé">${icon('file')}<span class="lbl">Relevé</span></button><button class="btn primary" data-action="${K.key}Exp">${icon('plus')}<span class="lbl">Dépense</span></button>` };
+    return { title: K.L.exps, html, list, actions: `<button class="btn" data-action="${K.key}Import" title="Importer depuis Excel / CSV">${icon('upload')}<span class="lbl">Importer</span></button><button class="btn" data-action="${K.key}ReportNew" title="Préparer un relevé">${icon('file')}<span class="lbl">Relevé</span></button><button class="btn primary" data-action="${K.key}Exp">${icon('plus')}<span class="lbl">Dépense</span></button>` };
   }
 
   // Arbre catégorie › sous-catégorie › sous-sous-catégorie avec totaux
@@ -666,6 +666,219 @@ function makeRecoverSpace(K) {
     [`${K.key}ReportCsv`]: (d) => { const r = byId(db[K.reps], d.id); if (r) { downloadFile(farmReportCsvFile(r)); toast('Fichier Excel (CSV) téléchargé'); } },
   });
 
+  /* ------------------------------ Import de dépenses ------------------------------ */
+  // Fichier Excel (.xlsx) / CSV / cellules collées : une ligne = une dépense.
+  // Utilise les fonctions de lecture d'import.js (readTableFile, parseCsv, toTable, parseNumber, parseDateCell, autoMap).
+  const IMP_SEP = /\s*[>›»]\s*/;
+  function impFields() {
+    return [
+      { k: 'date', label: 'Date', syn: ['date', 'jour', 'date depense', 'date facture', 'le'] },
+      { k: 'amount', label: 'Montant', req: true, syn: ['montant', 'somme', 'prix', 'total', 'amount', 'cout', 'depense', 'valeur', 'montant da', 'montant dzd', 'debit'] },
+      { k: 'cat', label: 'Catégorie', syn: ['categorie', 'category', 'rubrique', 'poste', 'type', 'type de depense', 'nature', 'famille'] },
+      { k: 'sub', label: 'Sous-catégorie', syn: ['sous categorie', 'sous-categorie', 'sous rubrique', 'detail categorie'] },
+      { k: 'subsub', label: 'Sous-sous-catégorie', syn: ['sous sous categorie', 'sous-sous-categorie'] },
+      { k: 'supplier', label: K.partyLabel, syn: K.partyColl ? ['beneficiaire', 'nom', 'nom beneficiaire', 'famille', 'personne', 'pour', 'au profit de'] : ['fournisseur', 'beneficiaire', 'tiers', 'vendeur', 'payee a', 'paye a', 'nom'] },
+      ...(K.artisanColl ? [{ k: 'artisan', label: 'Artisan', syn: ['artisan', 'ouvrier', 'menuisier', 'plombier', 'macon', 'entrepreneur', 'prestataire'] }] : []),
+      { k: 'note', label: 'Description / détail', syn: ['description', 'detail', 'libelle', 'note', 'designation', 'objet', 'remarque', 'observation', 'commentaire', 'motif'] },
+      { k: 'wallet', label: 'Payé avec (portefeuille)', syn: ['portefeuille', 'caisse', 'compte', 'paye avec', 'mode paiement', 'mode de paiement', 'payment'] },
+      ...(MULTI ? [{ k: 'unit', label: 'Ferme', syn: ['ferme', 'farm', 'exploitation', 'site'] }] : []),
+    ];
+  }
+  // Retrouve (ou prévoit) la catégorie d'une ligne. names = [catégorie, sous-catégorie, sous-sous-catégorie]
+  function impResolveCat(names, create, created) {
+    names = names.flatMap((n) => String(n || '').split(IMP_SEP)).map((n) => n.trim()).filter(Boolean).slice(0, FARM_MAX_DEPTH);
+    if (!names.length) return { id: '' };
+    const kids = (pid) => [...fcKids(pid), ...created.filter((c) => c.parentId === (pid || ''))];
+    // Un seul nom connu ailleurs dans l'arbre (ex. « Vétérinaire ») : on le prend
+    if (names.length === 1) {
+      const any = [...db[K.cats_coll], ...created].filter((c) => norm(c.name) === norm(names[0]));
+      if (any.length === 1) return { id: any[0].id };
+    }
+    let pid = '', isNew = false;
+    for (const n of names) {
+      let c = kids(pid).find((x) => norm(x.name) === norm(n));
+      if (!c) {
+        if (!create) return { id: '', missing: names.join(' › ') };
+        c = { id: uid(), name: n, parentId: pid, createdAt: Date.now() }; created.push(c); isNew = true;
+      }
+      pid = c.id;
+    }
+    return { id: pid, isNew };
+  }
+  function impPlan(table, m, o) {
+    const get = (r, k) => (m[k] == null ? '' : r[m[k]]);
+    const created = [], items = [], errors = [], warnings = [];
+    const existing = new Set(db[K.exps].map((e) => [unitOf(e), e.date, round2(num(e.amount)), e.catId, norm(e.supplier || ''), norm(e.note || '')].join('|')));
+    const wallets = db.wallets || [];
+    table.rows.forEach((r, i) => {
+      const line = i + 2;
+      const amount = round2(parseNumber(get(r, 'amount')));
+      if (!Number.isFinite(amount) || amount <= 0) { if (String(get(r, 'amount')).trim() || r.some((c) => String(c).trim())) errors.push({ line, msg: `montant invalide « ${cellStr(get(r, 'amount'))} »` }); return; }
+      let date = parseDateCell(get(r, 'date'));
+      if (date === null) { errors.push({ line, msg: `date illisible « ${cellStr(get(r, 'date'))} »` }); return; }
+      if (!date) { date = o.defaultDate || today(); warnings.push({ line, msg: `sans date : ${fmtDate(date)}` }); }
+      let cat = impResolveCat([get(r, 'cat'), get(r, 'sub'), get(r, 'subsub')], o.createCats, created);
+      if (!cat.id) {
+        if (!o.defaultCat) { errors.push({ line, msg: cat.missing ? `catégorie inconnue « ${cat.missing} »` : 'sans catégorie' }); return; }
+        if (cat.missing) warnings.push({ line, msg: `catégorie « ${cat.missing} » inconnue : classée dans ${fcPath(o.defaultCat)}` });
+        cat = { id: o.defaultCat };
+      }
+      let walletId = o.wallet || '';
+      const wn = cellStr(get(r, 'wallet'));
+      if (wn) { const w = wallets.find((x) => norm(x.name) === norm(wn)); if (w) walletId = w.id; else if (/^(non|perso|personnel|mon argent|hors)/i.test(wn)) walletId = ''; else warnings.push({ line, msg: `portefeuille « ${wn} » inconnu : ${walletId ? walletName(walletId) : 'hors trésorerie'}` }); }
+      let unitId = MULTI ? o.unit : '';
+      const un = MULTI ? cellStr(get(r, 'unit')) : '';
+      if (un) { const u = units().find((x) => norm(x.name) === norm(un)); if (u) unitId = u.id; else warnings.push({ line, msg: `ferme « ${un} » inconnue : ${unitById(o.unit)?.name}` }); }
+      const rec = { date, amount, catId: cat.id, supplier: cellStr(get(r, 'supplier')), artisan: cellStr(get(r, 'artisan')), note: cellStr(get(r, 'note')), walletId, unitId };
+      const key = [unitId || MAIN_UNIT, date, amount, cat.id, norm(rec.supplier), norm(rec.note)].join('|');
+      if (o.skipDup && existing.has(key)) { warnings.push({ line, msg: `déjà enregistrée (${fmtDate(date)}, ${moneyTxt(amount)}) : ignorée` }); return; }
+      items.push({ line, rec, newCat: !!cat.isNew });
+    });
+    return { items, errors, warnings, created };
+  }
+  function impApply(plan) {
+    const b = { exps: [], tx: [], cats: [], parties: [], artisans: [] };
+    // Catégories nouvelles (créées avec les identifiants prévus)
+    const usedIds = new Set(plan.items.map((x) => x.rec.catId));
+    const need = new Set();
+    for (const c of plan.created) if (usedIds.has(c.id)) { let x = c; while (x) { need.add(x.id); x = plan.created.find((y) => y.id === x.parentId); } }
+    for (const c of plan.created) if (need.has(c.id)) { db[K.cats_coll].push({ ...c }); b.cats.push(c.id); }
+    const pBefore = K.partyColl ? new Set(db[K.partyColl].map((x) => x.id)) : null;
+    const aBefore = K.artisanColl ? new Set(db[K.artisanColl].map((x) => x.id)) : null;
+    for (const { rec } of plan.items) {
+      const x = { id: uid(), createdAt: Date.now(), reportId: '', rejected: false, txId: '', date: rec.date, amount: rec.amount, catId: rec.catId, supplier: rec.supplier, note: rec.note, walletId: rec.walletId, imported: true, ...(MULTI ? { unitId: rec.unitId } : {}) };
+      if (K.partyColl && x.supplier) { const pt = partyFor(x.supplier, x.catId); partyAddType(pt, x.catId); x.partyId = pt.id; x.supplier = pt.name; }
+      if (K.artisanColl && rec.artisan) x.artisanId = artisanFor(rec.artisan, x.catId).id;
+      db[K.exps].push(x); b.exps.push(x.id);
+      syncFarmExpTx(x); if (x.txId) b.tx.push(x.txId);
+    }
+    if (pBefore) b.parties = db[K.partyColl].filter((x) => !pBefore.has(x.id)).map((x) => x.id);
+    if (aBefore) b.artisans = db[K.artisanColl].filter((x) => !aBefore.has(x.id)).map((x) => x.id);
+    commit();
+    return b;
+  }
+  let impLast = null;
+  function impUndo() {
+    const b = impLast; if (!b) return;
+    const ids = new Set(b.exps);
+    if (db[K.exps].some((e) => ids.has(e.id) && e.reportId)) return toast('Des dépenses importées sont déjà dans un relevé : retirez-les du relevé avant d\'annuler', 'bad');
+    if (!confirm(`Annuler l'import ? ${b.exps.length} dépense(s) seront supprimées.`)) return;
+    db[K.exps] = db[K.exps].filter((e) => !ids.has(e.id));
+    const tx = new Set(b.tx); db.transactions = db.transactions.filter((t) => !tx.has(t.id));
+    const stillUsed = (cid) => db[K.exps].some((e) => e.catId === cid) || db[K.cats_coll].some((c) => c.parentId === cid && !b.cats.includes(c.id));
+    db[K.cats_coll] = db[K.cats_coll].filter((c) => !b.cats.includes(c.id) || stillUsed(c.id));
+    if (K.partyColl) db[K.partyColl] = db[K.partyColl].filter((p) => !b.parties.includes(p.id) || db[K.exps].some((e) => e.partyId === p.id));
+    if (K.artisanColl) db[K.artisanColl] = db[K.artisanColl].filter((a) => !b.artisans.includes(a.id) || db[K.exps].some((e) => e.artisanId === a.id));
+    impLast = null; closeModal(); commit(); toast('Import annulé');
+  }
+  function impTemplate() {
+    const rows = K.partyColl
+      ? [['Date', 'Montant', 'Catégorie', 'Sous-catégorie', 'Sous-sous-catégorie', 'Bénéficiaire', ...(K.artisanColl ? ['Artisan'] : []), 'Description', 'Portefeuille'],
+        ['02/12/2026', '8000', 'Nécessiteux et démunis', 'Aide alimentaire', 'Couffin / denrées', 'Famille Haddad', ...(K.artisanColl ? [''] : []), 'Couffin de décembre', ''],
+        ['05/12/2026', '25000', 'Rénovation de maison', 'Plomberie', '', 'Famille Khelifi', ...(K.artisanColl ? ['Ahmed Bennani'] : []), 'Salle de bain', ''],
+        ['30/12/2026', '30000', 'Enseignants du Coran', 'Salaires', '', 'Cheikh Omar', ...(K.artisanColl ? [''] : []), 'Salaire de décembre', '']]
+      : [['Date', 'Montant', 'Catégorie', 'Sous-catégorie', 'Sous-sous-catégorie', 'Fournisseur', 'Description', 'Portefeuille', ...(MULTI ? ['Ferme'] : [])],
+        ['03/12/2026', '45000', 'Alimentation animaux', 'Aliment bétail', 'Orge', 'Moulin Ben Ali', '20 sacs', '', ...(MULTI ? [farmName()] : [])],
+        ['04/12/2026', '6000', 'Santé animale', 'Vétérinaire', 'Visites', 'Dr Saidi', 'Visite troupeau', '', ...(MULTI ? [farmName()] : [])],
+        ['06/12/2026', '12000', 'Énergie & carburant', 'Gasoil', '', 'Station Naftal', '', '', ...(MULTI ? [farmName()] : [])]];
+    const csv = '﻿' + rows.map((r) => r.map((c) => (/[;"\n]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c)).join(';')).join('\r\n');
+    downloadFile(new File([csv], `modele-import-depenses-${K.key}.csv`, { type: 'text/csv' }));
+  }
+  function impWizard() {
+    if (ensureFarmCats()) save();
+    openModal({
+      title: `Importer des dépenses${MULTI ? ` — ${farmName()}` : ''}`, wide: true, readOnly: true,
+      body: `<p class="muted small">Fichier <b>Excel (.xlsx)</b> ou <b>CSV</b>, avec une ligne de titres puis <b>une ligne par dépense</b> (date, montant, catégorie…). Les colonnes sont reconnues automatiquement et vous pourrez les corriger. La catégorie peut être écrite en une colonne (« Santé animale › Vétérinaire ») ou en plusieurs.</p>
+        <label class="dropzone" id="impDrop">${icon('upload')}<b>Choisir un fichier</b><span class="muted small">ou le glisser ici · .xlsx, .csv</span>
+          <input type="file" id="impFile" accept=".xlsx,.xlsm,.csv,.txt,.tsv,.xls" hidden></label>
+        <p class="small" style="margin:14px 0 6px"><b>Ou collez des cellules copiées depuis Excel</b> (avec la ligne de titres) :</p>
+        <textarea id="impPaste" rows="5" placeholder="Sélectionnez les cellules dans Excel, Ctrl+C, puis collez ici (Ctrl+V)"></textarea>
+        <div class="actions-row"><button type="button" class="btn" id="impPasteGo">Analyser le texte collé</button>
+          <button type="button" class="btn ghost" data-action="${K.key}ImportTemplate">${icon('download')} Télécharger un modèle</button></div>`,
+      onMount(form) {
+        const next = (rows) => { try { impMapping(toTable(rows)); } catch (e) { toast(e.message, 'bad'); } };
+        const fromFile = async (file) => { if (!file) return; try { next(await readTableFile(file)); } catch (e) { toast(e.message || 'Fichier illisible', 'bad'); } };
+        $('#impFile', form).addEventListener('change', (e) => fromFile(e.target.files[0]));
+        const drop = $('#impDrop', form);
+        drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
+        drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+        drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); fromFile(e.dataTransfer.files[0]); });
+        $('#impPasteGo', form).onclick = () => { const t = $('#impPaste', form).value; if (!t.trim()) return toast("Collez d'abord des cellules", 'warn'); next(parseCsv(t)); };
+      },
+    });
+  }
+  function impMapping(table) {
+    const fields = impFields(), map = autoMap(fields, table.headers);
+    let plan = null;
+    openModal({
+      title: 'Importer des dépenses — colonnes', wide: true, submitLabel: 'Importer',
+      footExtra: '<button type="button" class="btn ghost" id="impBack">← Autre fichier</button>',
+      body: `<p class="small muted">${table.rows.length} ligne(s) lue(s). Vérifiez à quelle colonne de votre fichier correspond chaque information :</p>
+        <div class="map-grid">${fields.map((f) => `<label class="field"><span>${esc(f.label)}${f.req ? ' *' : ''}</span>
+          <select data-map="${f.k}"><option value="">— aucune —</option>${table.headers.map((h, i) => `<option value="${i}" ${map[f.k] === i ? 'selected' : ''}>${esc(h)}</option>`).join('')}</select></label>`).join('')}</div>
+        <div class="form-grid" style="margin-top:14px">
+          ${MULTI ? field('Ferme (si pas de colonne Ferme)', sel('unit', units().filter((u) => u.active !== false).map((u) => [u.id, u.name]), curUnit().id)) : ''}
+          ${field('Payé avec (si pas de colonne)', sel('wallet', [['', 'Mon argent (hors trésorerie)'], ...walletOpts()], ''))}
+          ${field('Lignes sans catégorie reconnue', sel('defaultCat', [['', 'Ne pas importer (erreur)'], ...fcOptions(false)], ''), 'full')}
+          ${field('Date si la cellule est vide', inp('defaultDate', today(), 'type="date"'))}
+          <label class="check full"><input type="checkbox" name="createCats" checked> Créer automatiquement les catégories inconnues</label>
+          <label class="check full"><input type="checkbox" name="skipDup" checked> Ignorer les dépenses déjà enregistrées (même date, montant, catégorie et description)</label>
+        </div>
+        <div id="impPreview"></div>`,
+      onMount(form) {
+        $('#impBack', form).onclick = () => impWizard();
+        const refresh = () => {
+          const m = {}; $$('[data-map]', form).forEach((s) => { if (s.value !== '') m[s.dataset.map] = Number(s.value); });
+          const missing = fields.filter((f) => f.req && m[f.k] == null);
+          const btn = $('button[type=submit]', form);
+          if (missing.length) { plan = null; btn.disabled = true; $('#impPreview', form).innerHTML = `<p class="neg small">Choisissez la colonne : ${missing.map((f) => esc(f.label)).join(', ')}</p>`; return; }
+          const E = form.elements;
+          plan = impPlan(table, m, { unit: E.unit?.value, wallet: E.wallet.value, defaultCat: E.defaultCat.value, defaultDate: E.defaultDate.value, createCats: E.createCats.checked, skipDup: E.skipDup.checked });
+          $('#impPreview', form).innerHTML = impPreview(plan);
+          btn.textContent = `Importer ${plan.items.length} dépense(s)`; btn.disabled = !plan.items.length;
+        };
+        form.addEventListener('change', refresh);
+        refresh();
+      },
+      onSubmit() {
+        if (!plan || !plan.items.length) return false;
+        impLast = impApply(plan);
+        impSummary(plan, impLast);
+        return false;
+      },
+    });
+  }
+  function impPreview(plan) {
+    const list = (arr, cls) => (arr.length ? `<details class="imp-msgs ${cls}" ${cls === 'bad' ? 'open' : ''}><summary>${arr.length} ${cls === 'bad' ? 'ligne(s) ignorée(s)' : 'remarque(s)'}</summary><ul>${arr.slice(0, 50).map((e) => `<li>Ligne ${e.line} : ${esc(e.msg)}</li>`).join('')}${arr.length > 50 ? `<li>… et ${arr.length - 50} autre(s)</li>` : ''}</ul></details>` : '');
+    const pathOf = (id) => { const out = []; let c = fcById(id) || plan.created.find((x) => x.id === id); while (c) { out.unshift(c.name); c = c.parentId ? fcById(c.parentId) || plan.created.find((x) => x.id === c.parentId) : null; } return out.join(' › '); };
+    const used = new Set(plan.items.map((x) => x.rec.catId));
+    const newCats = plan.created.filter((c) => used.has(c.id)).map((c) => pathOf(c.id));
+    const units2 = MULTI ? [...new Set(plan.items.map((x) => x.rec.unitId))] : [];
+    return `<h3 style="margin-top:16px">Aperçu</h3>
+      <div class="chips"><div class="chip">Dépenses<b>${plan.items.length}</b></div><div class="chip">Total<b>${money(sum(plan.items, (x) => x.rec.amount))}</b></div><div class="chip">Nouvelles catégories<b>${newCats.length}</b></div><div class="chip">Erreurs<b class="${plan.errors.length ? 'neg' : ''}">${plan.errors.length}</b></div>${units2.length > 1 ? `<div class="chip">Fermes<b>${units2.length}</b></div>` : ''}</div>
+      ${list(plan.errors, 'bad')}${list(plan.warnings, 'warn')}
+      ${newCats.length ? `<p class="hint">Nouvelles catégories : ${newCats.slice(0, 12).map(esc).join(' ; ')}${newCats.length > 12 ? '…' : ''}</p>` : ''}
+      <div class="table-scroll"><table class="mini-tbl"><thead><tr><th>Date</th><th>Catégorie</th><th>${esc(K.partyLabel)} / détail</th>${MULTI ? '<th>Ferme</th>' : ''}<th class="num">Montant</th></tr></thead><tbody>
+      ${plan.items.slice(0, 30).map((x) => `<tr><td>${fmtDate(x.rec.date)}</td><td>${esc(pathOf(x.rec.catId))}${x.newCat ? ' <span class="badge ok">nouvelle</span>' : ''}</td><td>${esc([x.rec.supplier, x.rec.artisan && `artisan : ${x.rec.artisan}`, x.rec.note].filter(Boolean).join(' — '))}</td>${MULTI ? `<td>${esc(unitById(x.rec.unitId)?.name || '')}</td>` : ''}<td class="num">${money(x.rec.amount)}</td></tr>`).join('')}
+      </tbody></table></div>${plan.items.length > 30 ? `<p class="hint">… et ${plan.items.length - 30} autre(s)</p>` : ''}`;
+  }
+  function impSummary(plan, b) {
+    openModal({
+      title: 'Import terminé', readOnly: true,
+      body: `<div class="chips"><div class="chip">Dépenses importées<b>${b.exps.length}</b></div><div class="chip">Total<b>${money(sum(plan.items, (x) => x.rec.amount))}</b></div><div class="chip">Catégories créées<b>${b.cats.length}</b></div>${K.partyColl ? `<div class="chip">${esc(K.L.parties || 'Bénéficiaires')} créés<b>${b.parties.length}</b></div>` : ''}${K.artisanColl ? `<div class="chip">Artisans créés<b>${b.artisans.length}</b></div>` : ''}<div class="chip">Mouvements de trésorerie<b>${b.tx.length}</b></div></div>
+        ${plan.errors.length ? `<p class="small neg">${plan.errors.length} ligne(s) ignorée(s) à cause d'erreurs.</p>` : ''}
+        <p class="small">Les dépenses importées sont « non déclarées » : ajoutez-les à un relevé quand vous voulez les envoyer${K.payer ? ` à ${esc(farmPayer())}` : ''}. Elles restent modifiables normalement.</p>`,
+      footExtra: `<button type="button" class="btn primary" data-action="${K.key}ImportSee">Voir les dépenses</button>
+        <button type="button" class="btn danger" data-action="${K.key}ImportUndo">Annuler l'import</button>`,
+    });
+  }
+  Object.assign(ACTIONS, {
+    [`${K.key}Import`]: () => impWizard(),
+    [`${K.key}ImportTemplate`]: () => impTemplate(),
+    [`${K.key}ImportUndo`]: () => impUndo(),
+    [`${K.key}ImportSee`]: () => { closeModal(); go(`#/${K.key}-exp`); },
+  });
+
   /* ------------------------------ Fermes (liste) ------------------------------ */
   if (MULTI) {
     const uStats = (u) => {
@@ -736,6 +949,7 @@ function makeRecoverSpace(K) {
 
   /* ------------------------------ Bénéficiaires ------------------------------ */
   function partyPrintSummary() { return ''; }
+  function partyAddType() {}
   function artName() { return ''; }
   function artTag() { return ''; }
   function artFieldHtml() { return ''; }
@@ -779,6 +993,7 @@ function makeRecoverSpace(K) {
       setTimeout(() => toast(`${pt.name} : type « ${ptLabel(t)} » ajouté`), 1200);
       return true;
     };
+    partyAddType = (pt, catId) => { const t = typeFromCat(catId); if (pt && t && !ptHas(pt, t)) setTypes(pt, [...ptTypes(pt), t]); };
     partyFor = (name, catId) => {
       const n = norm(name);
       let pt = parties().find((x) => norm(x.name) === n);
