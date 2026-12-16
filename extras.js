@@ -241,7 +241,7 @@ function expPeriods() {
   const now = new Date(), y = now.getFullYear(), list = [];
   for (let i = 0; i < 12; i++) {
     const d = new Date(y, now.getMonth() - i, 1), v = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-    list.push([`m:${v}`, d.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' }).replace(/^./, (c) => c.toUpperCase())]);
+    list.push([`m:${v}`, d.toLocaleDateString(UI_LOCALE, { month: 'long', year: 'numeric' }).replace(/^./, (c) => c.toUpperCase())]);
   }
   list.push([`y:${y}`, `Année ${y}`], [`y:${y - 1}`, `Année ${y - 1}`], ['all', 'Toute la période']);
   return list;

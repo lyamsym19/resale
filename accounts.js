@@ -351,6 +351,18 @@ ROUTES.settings = () => {
     return r;
   };
 }
+// Langue de l'interface (propre à cet appareil) : en tête des Paramètres
+{
+  const base = ROUTES.settings;
+  ROUTES.settings = () => {
+    const r = base();
+    r.html = `<div class="card lang-card" data-noi18n><h3>${icon('settings')} Langue · اللغة</h3>
+      <div class="seg lang-seg">${LANGS.map(([v, l]) => `<button type="button" class="btn${LANG === v ? ' primary' : ''}" data-action="setLang" data-lang="${v}" lang="${v}">${l}</button>`).join('')}</div>
+      <p class="muted small">${LANG === 'ar' ? 'لغة الواجهة على هذا الجهاز. البيانات المدخلة لا تتغير.' : 'Langue de l\'interface sur cet appareil. Les données saisies ne changent pas.'}</p></div>` + r.html;
+    return r;
+  };
+}
+ACTIONS.setLang = (d) => { if (d.lang !== LANG) setLang(d.lang); };
 const adminOnly = (fn) => (...a) => (isAdmin() ? fn(...a) : toast('Action réservée aux administrateurs', 'warn'));
 for (const k of ['resetData', 'loadDemo', 'restoreBackup', 'restoreDriveBackup', 'syncLogout', 'driveConnect', 'manageUsers', 'backupNow']) if (ACTIONS[k]) ACTIONS[k] = adminOnly(ACTIONS[k]);
 const baseImportData = importData;

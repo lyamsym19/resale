@@ -814,3 +814,37 @@ a.art-show{grid-column:1/-1}
 #print .qr-one .ql-ref{font-weight:800;font-family:ui-monospace,Consolas,monospace}
 #print .qr-one .ql-farm{font-weight:700;color:var(--u)}
 #print .qr-one .ql-cat{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* ---------- Arabe : mise en page de droite à gauche ---------- */
+[dir=rtl] body { font-family: "Segoe UI", Tahoma, "Noto Sans Arabic", system-ui, sans-serif; }
+[dir=rtl] .sidebar { border-right: 0; border-left: 1px solid var(--border); }
+@media (max-width: 900px) {
+  [dir=rtl] .sidebar { left: auto; right: 0; transform: translateX(105%); }
+  [dir=rtl] body.menu-open .sidebar { transform: none; }
+}
+[dir=rtl] .tbl th, [dir=rtl] .tbl td, [dir=rtl] .mini-tbl th, [dir=rtl] .mini-tbl td, [dir=rtl] #print th, [dir=rtl] #print td { text-align: right; }
+[dir=rtl] .num, [dir=rtl] .tbl .num, [dir=rtl] .mini-tbl .num, [dir=rtl] #print .num, [dir=rtl] .cb-val, [dir=rtl] .line .l-total, [dir=rtl] .profit-row input { text-align: left; }
+[dir=rtl] .tbl td.td-actions { text-align: left; }
+@media (max-width: 700px) { [dir=rtl] .tbl td, [dir=rtl] .tbl td.num, [dir=rtl] .line .l-total { text-align: right; } }
+[dir=rtl] .wallet .w-name { padding-right: 0; padding-left: 34px; }
+[dir=rtl] .wallet .icon-btn { right: auto; left: 10px; }
+[dir=rtl] .totals, [dir=rtl] #print .p-totals { margin-left: 0; margin-right: auto; }
+[dir=rtl] #print .p-page .p-totals span:last-child { padding-left: 0; padding-right: 16px; }
+[dir=rtl] .combo .combo-input { padding-right: 12px; padding-left: 36px; }
+[dir=rtl] .combo-clear { right: auto; left: 4px; }
+[dir=rtl] .imp-msgs ul, [dir=rtl] .lp-steps { padding-left: 0; padding-right: 20px; }
+[dir=rtl] .sel-box { margin-right: 0; margin-left: 10px; }
+[dir=rtl] .bulk-sums b { margin-left: 0; margin-right: 4px; }
+[dir=rtl] .spinner { margin-right: 0; margin-left: 6px; }
+[dir=rtl] .setup-warn, [dir=rtl] .cat-bar { text-align: right; }
+[dir=rtl] .ct-row.lvl1 { padding-left: 0; padding-right: 18px; }
+[dir=rtl] .ct-row.lvl2 { padding-left: 0; padding-right: 36px; }
+[dir=rtl] .fc-node.lvl1 > .fc-row { padding-left: 0; padding-right: 22px; }
+[dir=rtl] .fc-node.lvl2 > .fc-row { padding-left: 0; padding-right: 44px; }
+[dir=rtl] .art-tag, [dir=rtl] .exp-ref, [dir=rtl] .rc-tag { margin-right: 0; margin-left: 6px; }
+[dir=rtl] .exp-refbox { border-left: 1px solid var(--border); border-right: 6px solid var(--u); }
+[dir=rtl] .rc-del { right: auto; left: -7px; }
+/* champs de code, adresses, numéros : restent de gauche à droite */
+[dir=rtl] input[type=number], [dir=rtl] input[type=tel], [dir=rtl] input[type=email], [dir=rtl] input[type=url], [dir=rtl] code, [dir=rtl] .exp-ref { direction: ltr; }
+[dir=rtl] input[type=number] { text-align: right; }
+.lang-seg { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0 8px; }

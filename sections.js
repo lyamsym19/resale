@@ -126,7 +126,7 @@ const STAFF_OPS = {
 };
 const SALARY_TYPES = { month: 'Mensuel', day: 'Journalier' };
 const curMonth = () => today().slice(0, 7);
-const fmtMonth = (m) => (m ? new Date(`${m}-01T00:00:00`).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' }) : '');
+const fmtMonth = (m) => (m ? new Date(`${m}-01T00:00:00`).toLocaleDateString(UI_LOCALE, { month: 'long', year: 'numeric' }) : '');
 const empName = (id) => byId(db.employees, id)?.name || '(supprimé)';
 const empOps = (id) => db.staffOps.filter((o) => o.employeeId === id);
 function empBalance(id) {

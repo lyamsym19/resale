@@ -428,7 +428,7 @@ function go(hash) { if (modalBackPending) { pendingHash = hash; return; } if (lo
 /* ---------------------------- Tableau de bord -------------------------- */
 function viewDashboard() {
   const m = today().slice(0, 7);
-  const monthLabel = new Date().toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
+  const monthLabel = new Date().toLocaleDateString(UI_LOCALE, { month: 'long', year: 'numeric' });
   const salesM = db.sales.filter((d) => d.date.startsWith(m));
   const purchM = db.purchases.filter((d) => d.date.startsWith(m));
   const txM = db.transactions.filter((t) => t.date.startsWith(m));
@@ -1550,7 +1550,7 @@ function setSyncState(s) {
   if (info) info.innerHTML = syncInfoText();
 }
 function syncInfoText() {
-  const last = sync.lastSync ? new Date(sync.lastSync).toLocaleString('fr-FR') : 'jamais';
+  const last = sync.lastSync ? new Date(sync.lastSync).toLocaleString(UI_LOCALE) : 'jamais';
   return `Dernière synchronisation : <b>${esc(last)}</b> · ${pendingCount()} modification(s) en attente`
     + (syncState === 'error' ? ` · <span class="neg">${esc(syncError)}</span>` : syncState === 'offline' ? ' · <span class="muted">hors ligne</span>'
       : syncState === 'auth' && sync.mode === 'drive' ? ' · <span class="neg">autorisation Google à renouveler</span>' : '');
