@@ -134,7 +134,8 @@ function makeRecoverSpace(K) {
         ${field('Imprimante', sel('pout', LabelPrinter.OUTS, 'system'), 'full')}
         <div class="full lp-bt"><div class="lp-status"><span id="lpState">${LabelPrinter.isConnected() ? `Connectée : <b>${esc(c0.btName)}</b>` : c0.btName ? `Dernière imprimante : <b>${esc(c0.btName)}</b> (se reconnecte à l'impression)` : 'Aucune imprimante connectée'}</span>
           <button type="button" class="btn sm" id="lpConnect" ${bt ? '' : 'disabled'}>${icon('swap')} Connecter une imprimante</button></div>
-          ${bt ? '' : '<p class="banner warn"><span>Le Bluetooth web n\'est pas disponible dans ce navigateur. Utilisez Chrome ou Edge (Android ou PC).</span></p>'}</div>
+          ${bt ? '' : '<p class="banner warn"><span>Le Bluetooth web n\'est pas disponible dans ce navigateur. Utilisez Chrome ou Edge (Android ou PC).</span></p>'}
+          <div class="lp-usb"><span><b>Imprimante branchée en USB sur ce PC ?</b> La recherche Bluetooth ne la trouvera pas.</span><button type="button" class="btn sm primary" id="lpToPc">${icon('print')} Utiliser l'imprimante USB de ce PC</button></div></div>
         <div class="full lp-pc">
           <div class="lp-row2">${field('Imprimante Windows', sel('pprinter', [], ''))}<button type="button" class="btn lp-swap" id="lpRefresh" title="Rechercher les imprimantes">↻</button></div>
           <div class="lp-row2">${field('Langage', sel('plang', [['tspl', 'TSPL — étiquettes (Xprinter, TSC…)'], ['escpos', 'ESC/POS — tickets de caisse'], ['driver', 'Pilote Windows (autres imprimantes)']], 'tspl'))}<span class="lp-gapf">${field('Espace entre étiquettes (mm)', numInp('pgap', 2, 'min="0" max="20"'))}</span></div>
@@ -254,7 +255,18 @@ function makeRecoverSpace(K) {
         q('#lpConnect')?.addEventListener('click', async () => {
           const stEl = q('#lpState');
           try { stEl.textContent = 'Recherche…'; const name = await LabelPrinter.btConnect(true); stEl.innerHTML = `Connectée : <b>${esc(name)}</b>`; toast(`Imprimante connectée : ${name}`); }
-          catch (err) { stEl.textContent = err?.name === 'NotFoundError' ? 'Aucune imprimante choisie' : `Échec : ${err?.message || err}`; }
+          catch (err) {
+            const m = String(err?.message || err);
+            const msg = err?.name === 'NotFoundError' ? (/adapter|globally disabled|not available/i.test(m) ? 'Bluetooth éteint ou absent sur cet appareil' : 'Aucune imprimante Bluetooth choisie (une imprimante USB n\'apparaît pas ici)')
+              : err?.name === 'NotAllowedError' || err?.name === 'SecurityError' ? 'Accès au Bluetooth refusé par le navigateur'
+              : /adapter|not available/i.test(m) ? 'Bluetooth éteint ou absent sur cet appareil' : `Échec : ${m}`;
+            stEl.textContent = msg; toast(msg, 'warn');
+          }
+        });
+        q('#lpToPc').addEventListener('click', () => {
+          form.pout.value = 'pc'; show();
+          if (!form.pname.value.trim() || /bluetooth|ticket \d+ mm/i.test(form.pname.value)) form.pname.value = 'Imprimante USB';
+          toast('Choisissez l\'imprimante dans la liste, puis « Enregistrer le profil »');
         });
         q('#lpCopy')?.addEventListener('click', async () => { try { await navigator.clipboard.writeText(kiosk); toast('Raccourci copié'); } catch { toast('Copie impossible : sélectionnez le texte', 'warn'); } });
         const keepGen = () => LabelPrinter.setCfg({ copies: Math.min(5, Math.max(1, parseInt(form.copies.value, 10) || 1)), auto: form.auto.checked });
