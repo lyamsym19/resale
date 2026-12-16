@@ -907,3 +907,7 @@ a.art-show{grid-column:1/-1}
 .theme-tile .tt-prev i { border-radius: 7px; display: block; }
 .theme-tile .tt-name { display: block; padding: 7px 10px; font-weight: 600; font-size: 13px; background: var(--surface-2); }
 .set-row.theme-row { flex-direction: column; align-items: stretch; gap: 8px; }
+
+/* Logistique : plaque d'immatriculation */
+.plate { display: inline-block; font: 600 12px/1.3 ui-monospace, Consolas, monospace; padding: 1px 6px; border: 1.5px solid var(--border); border-radius: 5px; margin-inline-start: 4px; letter-spacing: .03em; vertical-align: 1px; }
+.f-paid.form-grid { padding: 0; }
