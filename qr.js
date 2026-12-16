@@ -191,7 +191,7 @@ const LabelPrinter = (() => {
   const setCfg = (c) => localStorage.setItem(PREF, JSON.stringify({ ...cfg(), ...c }));
 
   // Profils : nom + taille en mm + sortie (fenêtre d'impression, Bluetooth direct, planche A4)
-  const OUTS = [['system', '— Fenêtre d\'impression du navigateur —'], ['bt', 'Imprimante thermique Bluetooth (impression directe)'], ['a4', 'Planche A4 (24 étiquettes, imprimante normale)']];
+  const OUTS = [['system', '— Fenêtre d\'impression du navigateur —'], ['pc', 'Imprimante de ce PC (USB / Windows) — impression directe'], ['bt', 'Imprimante thermique Bluetooth (impression directe)'], ['a4', 'Planche A4 (24 étiquettes, imprimante normale)']];
   function profiles(c = cfg()) {
     if (Array.isArray(c.profiles) && c.profiles.length) return c.profiles;
     let p; // reprise de l'ancien réglage
@@ -279,6 +279,41 @@ const LabelPrinter = (() => {
     }
   }
   const btPrint = (d) => btSend(escpos(canvas(d, ...dotsOf())));
+
+  // Imprimante branchée sur le PC : passe par le relais local (print-bridge.js, lancé avec imprimante-relais.cmd)
+  const BRIDGE = 'http://127.0.0.1:5181';
+  async function bridge(path, body) {
+    let r;
+    try { r = await fetch(BRIDGE + path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}); }
+    catch { const e = new Error('le relais d\'impression ne répond pas : lancez « imprimante-relais.cmd » sur ce PC'); e.code = 'NOBRIDGE'; throw e; }
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || `erreur ${r.status}`);
+    return j;
+  }
+  const pcPrinters = async () => (await bridge('/printers')).printers || [];
+  const guessLang = (name) => (/xprinter|xp-\d|tsc|label|étiquette|etiquette|godex|munbyn|rollo|hprt|gprinter/i.test(name || '') ? 'tspl' : /pos|receipt|ticket|caisse|80mm|58mm/i.test(name || '') ? 'escpos' : 'driver');
+  // Image → commandes TSPL (imprimantes d'étiquettes Xprinter, TSC…) : taille exacte, 1 = blanc
+  function tspl(cv, p, copies = 1) {
+    const w = cv.width, h = cv.height, bw = Math.ceil(w / 8), px = cv.getContext('2d').getImageData(0, 0, w, h).data;
+    const enc = new TextEncoder();
+    const head = enc.encode(`SIZE ${p.w} mm,${p.h} mm\r\nGAP ${p.gap ?? 2} mm,0 mm\r\nDIRECTION 0,0\r\nREFERENCE 0,0\r\nOFFSET 0 mm\r\nSET TEAR ON\r\nCLS\r\nBITMAP 0,0,${bw},${h},0,`);
+    const data = new Uint8Array(bw * h).fill(0xff);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = (y * w + x) * 4; if (px[i] * 0.3 + px[i + 1] * 0.59 + px[i + 2] * 0.11 < 140) data[y * bw + (x >> 3)] &= ~(0x80 >> (x & 7)); }
+    const tail = enc.encode(`\r\nPRINT 1,${copies}\r\n`);
+    const out = new Uint8Array(head.length + data.length + tail.length);
+    out.set(head); out.set(data, head.length); out.set(tail, head.length + data.length);
+    return out;
+  }
+  const b64 = (u8) => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000)); return btoa(s); };
+  async function pcPrint(d, p = profile(), copies = 1) {
+    if (!p.printer) throw new Error('choisissez l\'imprimante dans le profil');
+    const lang = p.lang || guessLang(p.printer);
+    if (lang === 'driver') { const cv = canvas(d, Math.round(p.w * 8), Math.round(p.h * 8)); return bridge('/print', { printer: p.printer, w: p.w, h: p.h, copies, png: cv.toDataURL('image/png') }); }
+    let bytes;
+    if (lang === 'escpos') { const one = escpos(canvas(d, ...dotsOf(p))); bytes = new Uint8Array(one.length * copies); for (let k = 0; k < copies; k++) bytes.set(one, k * one.length); }
+    else bytes = tspl(canvas(d, Math.round(p.w * 8), Math.round(p.h * 8)), p, copies);
+    return bridge('/print', { printer: p.printer, w: p.w, h: p.h, copies, raw: b64(bytes) });
+  }
   const isConnected = () => !!(bt.ch && bt.dev?.gatt.connected);
-  return { cfg, setCfg, OUTS, profiles, profile, size, layout, orient, dotsOf, canvas, escpos, btConnect, btPrint, isConnected };
+  return { cfg, setCfg, OUTS, profiles, profile, size, layout, orient, dotsOf, canvas, escpos, tspl, btConnect, btPrint, isConnected, pcPrinters, pcPrint, guessLang };
 })();
