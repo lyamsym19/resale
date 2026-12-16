@@ -205,7 +205,7 @@ function makeRecoverSpace(K) {
       <div class="card section"><div class="section-head"><h3>Dernières dépenses</h3><a class="small" href="#/${K.key}-exp">Toutes les dépenses →</a></div>
         ${EX().length ? table(['Date · catégorie', 'Description', 'Statut', 'Montant#', ''], expRows([...EX()].sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 8))) : empty('receipt', 'Aucune dépense pour le moment.', `<button class="btn primary" data-action="${K.key}Exp">${icon('plus')} Ajouter une dépense</button>`)}
       </div>`;
-    return { title: farmName(), html, actions: `<button class="btn primary" data-action="${K.key}Exp">${icon('plus')}<span class="lbl">Dépense</span></button>` };
+    return { title: farmName(), html, noPageExport: true, actions: `<button class="btn" data-action="${K.key}Export" title="Exporter vers Excel">${icon('download')}<span class="lbl">Excel</span></button><button class="btn primary" data-action="${K.key}Exp">${icon('plus')}<span class="lbl">Dépense</span></button>` };
   }
 
   function viewFarmExpenses() {
@@ -254,7 +254,7 @@ function makeRecoverSpace(K) {
         ${td('', `${esc(r.number)} <span class="muted small" style="font-weight:400">· ${fmtDate(r.date)}${r.from || r.to ? ` · ${r.from ? fmtDate(r.from) : '…'} → ${r.to ? fmtDate(r.to) : '…'}` : ''}</span>`, 'td-main')}
         ${td('Statut', `<span class="badge ${c}">${l}</span>`)}${td('Dépenses', ex.length, 'num')}${td('Total', money(repTotal(r)), 'num')}${td('Remboursé', money(repPaid(r)), 'num')}${td('Reste', `<b class="${repRest(r) > EPS ? 'neg' : ''}">${money(repRest(r))}</b>`, 'num')}</tr>`; }))
       : empty('file', `Aucun relevé. Regroupez vos dépenses dans un relevé pour l'envoyer à ${esc(farmPayer())}.`, `<button class="btn primary" data-action="${K.key}ReportNew">${icon('file')} Préparer un relevé</button>`)}`;
-    return { title: 'Relevés & remboursements', html };
+    return { title: 'Relevés & remboursements', html, noPageExport: true, actions: `<button class="btn" data-action="${K.key}Export" title="Exporter vers Excel">${icon('download')}<span class="lbl">Excel</span></button>` };
   }
 
   function viewFarmReport(id) {
@@ -879,6 +879,78 @@ function makeRecoverSpace(K) {
     [`${K.key}ImportSee`]: () => { closeModal(); go(`#/${K.key}-exp`); },
   });
 
+  /* ------------------------------ Export Excel complet ------------------------------ */
+  // Classeur : dépenses, relevés, remboursements, totaux par catégorie et par mois
+  // (+ bénéficiaires, artisans, chantiers et rénovations pour la zakat).
+  function xlsExportForm() {
+    openModal({
+      title: `Exporter vers Excel — ${MULTI ? 'fermes' : farmName()}`,
+      submitLabel: 'Télécharger le fichier Excel',
+      body: `<div class="form-grid">
+        ${MULTI ? field('Ferme', sel('unit', [[curUnit().id, `${curUnit().name} (ouverte)`], ['__all', 'Toutes les fermes'], ...units().filter((u) => u.id !== curUnit().id).map((u) => [u.id, u.name])], curUnit().id), 'full') : ''}
+        ${field('Période', sel('period', [['all', 'Tout'], ['year', `Année ${today().slice(0, 4)}`], ['month', 'Un mois'], ['range', 'Du … au …']], 'all'))}
+        <div class="xp-month">${field('Mois', inp('month', today().slice(0, 7), 'type="month"'))}</div>
+        <div class="xp-range">${field('Du', inp('from', `${today().slice(0, 4)}-01-01`, 'type="date"'))}${field('Au', inp('to', today(), 'type="date"'))}</div>
+      </div>
+      <p class="hint">Feuilles : dépenses, relevés, remboursements, totaux par catégorie et par mois${K.partyColl ? `, ${K.L.parties.toLowerCase()}` : ''}${K.artisanColl ? ', artisans, chantiers, rénovations' : ''}. Montants et dates sont de vrais nombres et dates Excel (tri, filtres, sommes).</p>`,
+      onMount(form) {
+        const upd = () => { const p = form.elements.period.value; $('.xp-month', form).hidden = p !== 'month'; $('.xp-range', form).hidden = p !== 'range'; };
+        form.addEventListener('change', upd); upd();
+      },
+      onSubmit(f) {
+        const y = today().slice(0, 4);
+        const inPeriod = (d) => f.period === 'all' || (f.period === 'year' ? (d || '').startsWith(y) : f.period === 'month' ? (d || '').startsWith(f.month) : (!f.from || d >= f.from) && (!f.to || d <= f.to));
+        const unitOk = (x) => !MULTI || f.unit === '__all' || unitOf(x) === f.unit;
+        const label = f.period === 'all' ? 'tout' : f.period === 'year' ? y : f.period === 'month' ? f.month : `${f.from}_${f.to}`;
+        const who = MULTI ? (f.unit === '__all' ? 'toutes-fermes' : unitById(f.unit)?.name) : '';
+        xlsExport({ inPeriod, unitOk, allUnits: MULTI && f.unit === '__all' }, [who, label].filter(Boolean).join(' '));
+      },
+    });
+  }
+  function xlsExport({ inPeriod, unitOk, allUnits }, fname) {
+    const exps = db[K.exps].filter((e) => unitOk(e) && inPeriod(e.date)).sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.createdAt || 0) - (b.createdAt || 0));
+    const reps = db[K.reps].filter((r) => unitOk(r) && (inPeriod(r.date) || repExpenses(r).some((e) => inPeriod(e.date))));
+    const U = allUnits ? [{ h: 'Ferme', t: 's' }] : [];
+    const uName = (x) => (allUnits ? [unitName(x)] : []);
+    const A = !!K.artisanColl;
+    const sheets = [];
+    sheets.push({
+      name: 'Dépenses',
+      cols: [{ h: 'Date', t: 'd' }, ...U, { h: 'Catégorie', t: 's' }, { h: 'Sous-catégorie', t: 's' }, { h: 'Sous-sous-catégorie', t: 's' }, { h: K.partyLabel, t: 's' }, ...(A ? [{ h: 'Artisan', t: 's' }, { h: 'Chantier', t: 's' }] : []), { h: 'Description', t: 's' }, { h: 'Payé avec', t: 's' }, { h: 'Statut', t: 's' }, { h: 'Relevé', t: 's' }, { h: 'Montant', t: 'n' }],
+      rows: exps.map((e) => { const ch = fcChain(e.catId).map((c) => c.name); return [e.date, ...uName(e), ch[0] || '(sans catégorie)', ch[1] || '', ch[2] || '', e.supplier || '', ...(A ? [artName(e, true), jobLabel(e)] : []), e.note || '', e.walletId ? walletName(e.walletId) : 'Hors trésorerie', expState(e)[0], fRep(e)?.number || '', round2(num(e.amount))]; }),
+      foot: [`${exps.length} dépense(s)`, ...U.map(() => ''), '', '', '', '', ...(A ? ['', ''] : []), '', '', '', 'Total', round2(sum(exps, (e) => num(e.amount)))],
+    });
+    sheets.push({
+      name: 'Relevés',
+      cols: [{ h: 'N°', t: 's' }, ...U, { h: 'Date', t: 'd' }, { h: 'Du', t: 'd' }, { h: 'Au', t: 'd' }, { h: 'Remboursé par', t: 's' }, { h: 'Statut', t: 's' }, { h: 'Dépenses', t: 'n' }, { h: 'Total', t: 'n' }, { h: 'Remboursé', t: 'n' }, { h: 'Reste', t: 'n' }],
+      rows: reps.map((r) => [r.number, ...uName(r), r.date, r.from || '', r.to || '', r.payer || farmPayer(), repStatus(r)[0], repExpenses(r).filter(fCounted).length, repTotal(r), repPaid(r), repRest(r)]),
+      foot: ['Total', ...U.map(() => ''), '', '', '', '', '', '', round2(sum(reps, repTotal)), round2(sum(reps, repPaid)), round2(sum(reps, (r) => repRest(r)))],
+    });
+    const pays = reps.flatMap((r) => (r.payments || []).map((p) => ({ r, p })));
+    sheets.push({
+      name: 'Remboursements',
+      cols: [{ h: 'Date', t: 'd' }, { h: 'Relevé', t: 's' }, ...U, { h: 'Encaissé dans', t: 's' }, { h: 'Note', t: 's' }, { h: 'Montant', t: 'n' }],
+      rows: pays.sort((a, b) => (a.p.date || '').localeCompare(b.p.date || '')).map(({ r, p }) => [p.date, r.number, ...uName(r), p.walletId ? walletName(p.walletId) : 'Hors trésorerie', p.note || '', round2(num(p.amount))]),
+      foot: ['Total', '', ...U.map(() => ''), '', '', round2(sum(pays, (x) => num(x.p.amount)))],
+    });
+    const { t, none } = catTotals(exps), catRows = [];
+    const walk = (pid, lvl) => fcKids(pid).forEach((c) => { if (!t[c.id]) return; catRows.push([`${'    '.repeat(lvl)}${c.name}`, fcPath(c.id), ['Catégorie', 'Sous-catégorie', 'Sous-sous-catégorie'][lvl] || '', round2(t[c.id])]); walk(c.id, lvl + 1); });
+    walk('', 0);
+    if (none > 0) catRows.push(['(sans catégorie)', '', '', round2(none)]);
+    sheets.push({ name: 'Par catégorie', cols: [{ h: 'Catégorie', t: 's' }, { h: 'Chemin complet', t: 's' }, { h: 'Niveau', t: 's' }, { h: 'Montant', t: 'n' }], rows: catRows, foot: ['Total', '', '', round2(sum(exps, (e) => num(e.amount)))] });
+    const months = [...new Set(exps.map((e) => e.date.slice(0, 7)))].sort();
+    const roots = fcKids('').filter((c) => t[c.id]);
+    sheets.push({
+      name: 'Par mois',
+      cols: [{ h: 'Mois', t: 's' }, ...roots.map((c) => ({ h: c.name, t: 'n' })), { h: 'Total', t: 'n' }],
+      rows: months.map((m) => { const l = exps.filter((e) => e.date.startsWith(m)), tt = catTotals(l).t; return [fmtMonth(m), ...roots.map((c) => round2(tt[c.id] || 0)), round2(sum(l, (e) => num(e.amount)))]; }),
+      foot: ['Total', ...roots.map((c) => round2(t[c.id])), round2(sum(exps, (e) => num(e.amount)))],
+    });
+    for (const fn of EXTRA_SHEETS) sheets.push(...fn(exps));
+    exportXlsx(`${K.key === 'zakat' ? 'zakat' : 'ferme'} ${fname}`, sheets);
+  }
+  Object.assign(ACTIONS, { [`${K.key}Export`]: () => xlsExportForm() });
+
   /* ------------------------------ Fermes (liste) ------------------------------ */
   if (MULTI) {
     const uStats = (u) => {
@@ -948,6 +1020,7 @@ function makeRecoverSpace(K) {
   }
 
   /* ------------------------------ Bénéficiaires ------------------------------ */
+  const EXTRA_SHEETS = []; // feuilles Excel ajoutées par les blocs bénéficiaires / artisans
   function partyPrintSummary() { return ''; }
   function partyAddType() {}
   function artName() { return ''; }
@@ -1034,6 +1107,13 @@ function makeRecoverSpace(K) {
     };
 
     let partyArtisansCard = () => '';
+    EXTRA_SHEETS.push((exps) => {
+      const inP = new Map(); for (const e of exps.filter(fCounted)) if (e.partyId) inP.set(e.partyId, [(inP.get(e.partyId)?.[0] || 0) + 1, (inP.get(e.partyId)?.[1] || 0) + num(e.amount)]);
+      const list = parties().filter((p) => inP.has(p.id) || p.active !== false).sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+      return [{ name: K.L.parties, cols: [{ h: 'Nom', t: 's' }, { h: "Type(s) d'aide", t: 's' }, { h: 'Téléphone', t: 's' }, { h: 'Adresse', t: 's' }, { h: 'Personnes au foyer', t: 's' }, { h: 'Salaire mensuel', t: 'n' }, { h: 'Aides (période)', t: 'n' }, { h: 'Montant (période)', t: 'n' }, { h: 'Total reçu', t: 'n' }, { h: 'Dernière aide', t: 'd' }, { h: 'Statut', t: 's' }, { h: 'Note', t: 's' }],
+        rows: list.map((p) => { const st = pStats(p.id), x = inP.get(p.id) || [0, 0]; return [p.name, ptLabels(p), p.phone || '', p.address || '', p.family || '', num(p.monthly) || '', x[0], round2(x[1]), round2(st.total), st.last || '', p.active === false ? 'Inactif' : 'Actif', p.note || '']; }),
+        foot: [`${list.length} ${K.partyLabel.toLowerCase()}(s)`, '', '', '', '', '', sum(list, (p) => inP.get(p.id)?.[0] || 0), round2(sum(list, (p) => inP.get(p.id)?.[1] || 0)), round2(sum(list, (p) => pStats(p.id).total)), '', '', ''] }];
+    });
     const partyRows = (list) => list.map(({ p: pt, st }) => `<tr class="clickable" data-action="go" data-href="#/${K.key}-party/${pt.id}">
       ${td('', `${esc(pt.name)} ${ptBadges(pt)}${pt.active === false ? ' <span class="badge bad">inactif</span>' : ''}`, 'td-main')}
       ${td('Téléphone', pt.phone ? `<a href="tel:${esc(pt.phone)}">${esc(pt.phone)}</a>` : '—')}
@@ -1527,7 +1607,7 @@ function makeRecoverSpace(K) {
             </a>`;
           }).join('')}</div>`;
         };
-        return { title: 'Rénovations', html, list };
+        return { title: 'Rénovations', html, list, noPageExport: true, actions: `<button class="btn" data-action="${K.key}Export" title="Exporter vers Excel">${icon('download')}<span class="lbl">Excel</span></button>` };
       }
 
       function renoForm(id) {
@@ -1552,6 +1632,23 @@ function makeRecoverSpace(K) {
         });
       }
 
+      EXTRA_SHEETS.push((exps) => {
+        const inP = new Map(); for (const e of exps) if (e.artisanId) inP.set(e.artisanId, (inP.get(e.artisanId) || 0) + num(e.amount));
+        const al = arts().filter((a) => inP.has(a.id) || a.active !== false).sort(byName);
+        const jl = sortJobs(jobs());
+        const houses = parties().filter((p) => p.active !== false && isRenoParty(p)).map((p) => ({ p, s: renoStats(p) }));
+        return [
+          { name: 'Artisans', cols: [{ h: 'Nom', t: 's' }, { h: 'Métier', t: 's' }, { h: 'Téléphone', t: 's' }, { h: 'Payé (période)', t: 'n' }, { h: 'Total payé', t: 'n' }, { h: 'Reste à payer', t: 'n' }, { h: 'Chantiers', t: 'n' }, { h: 'Statut', t: 's' }, { h: 'Note', t: 's' }],
+            rows: al.map((a) => [a.name, a.trade || '', a.phone || '', round2(inP.get(a.id) || 0), round2(aStats(a.id).total), artRest(a.id), jobs().filter((j) => j.artisanId === a.id).length, a.active === false ? 'Inactif' : 'Actif', a.note || '']),
+            foot: [`${al.length} artisan(s)`, '', '', round2(sum(al, (a) => inP.get(a.id) || 0)), round2(sum(al, (a) => aStats(a.id).total)), round2(sum(al, (a) => artRest(a.id))), '', '', ''] },
+          { name: 'Chantiers', cols: [{ h: 'Travaux', t: 's' }, { h: 'Artisan', t: 's' }, { h: K.partyLabel, t: 's' }, { h: 'Catégorie', t: 's' }, { h: 'Début', t: 'd' }, { h: 'Fin', t: 'd' }, { h: 'Statut', t: 's' }, { h: 'Avancement %', t: 'n' }, { h: 'Devis', t: 'n' }, { h: 'Payé', t: 'n' }, { h: 'Reste à payer', t: 'n' }],
+            rows: jl.map((j) => [jTitle(j), aById(j.artisanId)?.name || '', pById(j.partyId)?.name || '', fcPath(j.catId), j.start || '', j.end || '', jStatus(j)[0], jProg(j), num(j.quote) || 0, jPaid(j), jRest(j)]),
+            foot: [`${jl.length} chantier(s)`, '', '', '', '', '', '', '', round2(sum(jl, (j) => num(j.quote))), round2(sum(jl, (j) => jPaid(j))), round2(sum(jl, (j) => jRest(j)))] },
+          { name: 'Rénovations', cols: [{ h: 'Maison', t: 's' }, { h: 'Adresse', t: 's' }, { h: 'Statut', t: 's' }, { h: 'Avancement %', t: 'n' }, { h: 'Budget', t: 'n' }, { h: 'Déjà payé', t: 'n' }, { h: 'Reste aux artisans', t: 'n' }, { h: 'Budget restant', t: 'n' }, { h: 'Chantiers terminés', t: 's' }, { h: 'Fin prévue', t: 'd' }],
+            rows: houses.map(({ p, s }) => [p.name, p.address || '', s.state[0], s.progress, s.budget || '', s.spent, s.toPay, s.budget ? s.left : '', `${s.js.length - s.openJobs}/${s.js.length}`, p.renoTarget || '']),
+            foot: [`${houses.length} maison(s)`, '', '', '', round2(sum(houses, (x) => x.s.budget)), round2(sum(houses, (x) => x.s.spent)), round2(sum(houses, (x) => x.s.toPay)), '', '', ''] },
+        ];
+      });
       Object.assign(ROUTES, { [`${K.key}-artisans`]: viewArtisans, [`${K.key}-artisan`]: (id) => viewArtisan(id), [`${K.key}-job`]: (id) => viewJob(id), [`${K.key}-renos`]: viewRenos });
       Object.assign(ACTIONS, {
         [`${K.key}Artisan`]: (d) => artisanForm(d.id),
