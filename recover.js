@@ -176,7 +176,7 @@ function makeRecoverSpace(K) {
           const st = q('#lpPcState');
           st.textContent = 'Recherche des imprimantes du PC…';
           try { printers = await LabelPrinter.pcPrinters(); st.innerHTML = `Relais actif : <b>${printers.length}</b> imprimante(s) trouvée(s)`; }
-          catch (err) { printers = []; st.textContent = err.message; }
+          catch (err) { printers = []; if (err.code === 'LNA') st.innerHTML = `<span>${lnaHelp()}</span>`; else st.textContent = err.message; }
           fillPrinters();
         };
         const gapShow = () => { q('.lp-gapf').hidden = form.plang.value !== 'tspl'; };

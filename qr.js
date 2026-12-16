@@ -284,11 +284,23 @@ const LabelPrinter = (() => {
   const BRIDGE = 'http://127.0.0.1:5181';
   async function bridge(path, body) {
     let r;
-    try { r = await fetch(BRIDGE + path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}); }
-    catch { const e = new Error('le relais d\'impression ne répond pas : lancez « imprimante-relais.cmd » sur ce PC'); e.code = 'NOBRIDGE'; throw e; }
+    try { r = await fetch(BRIDGE + path, { targetAddressSpace: 'loopback', ...(body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) }); }
+    catch {
+      const blocked = (await lnaState()) === 'denied';
+      const e = new Error(blocked ? 'Chrome bloque l\'accès au relais : autorisez « Accès au réseau local » pour ce site (icône à gauche de l\'adresse → Paramètres du site), puis rechargez la page'
+        : 'le relais d\'impression ne répond pas : lancez « imprimante-relais.cmd » sur ce PC');
+      e.code = blocked ? 'LNA' : 'NOBRIDGE'; throw e;
+    }
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || `erreur ${r.status}`);
     return j;
+  }
+  // Chrome : permission « Accès au réseau local » (site en ligne → relais sur 127.0.0.1)
+  async function lnaState() {
+    for (const name of ['loopback-network', 'local-network-access', 'local-network']) {
+      try { return (await navigator.permissions.query({ name })).state; } catch {}
+    }
+    return 'unknown';
   }
   const pcPrinters = async () => (await bridge('/printers')).printers || [];
   const guessLang = (name) => (/xprinter|xp-\d|tsc|label|étiquette|etiquette|godex|munbyn|rollo|hprt|gprinter/i.test(name || '') ? 'tspl' : /pos|receipt|ticket|caisse|80mm|58mm/i.test(name || '') ? 'escpos' : 'driver');
@@ -315,7 +327,7 @@ const LabelPrinter = (() => {
     return bridge('/print', { printer: p.printer, w: p.w, h: p.h, copies, raw: b64(bytes) });
   }
   const isConnected = () => !!(bt.ch && bt.dev?.gatt.connected);
-  return { cfg, setCfg, OUTS, profiles, profile, size, layout, orient, dotsOf, canvas, escpos, tspl, btConnect, btPrint, isConnected, pcPrinters, pcPrint, guessLang };
+  return { cfg, setCfg, OUTS, profiles, profile, size, layout, orient, dotsOf, canvas, escpos, tspl, btConnect, btPrint, isConnected, pcPrinters, pcPrint, guessLang, lnaState };
 })();
 
 // Carte « Imprimantes d'étiquettes » des Paramètres
@@ -330,7 +342,10 @@ function printersCard() {
   if (l.some((p) => p.out === 'pc')) setTimeout(async () => {
     const el = document.getElementById('lpRelay'); if (!el) return;
     try { const n = (await LabelPrinter.pcPrinters()).length; el.innerHTML = `<span class="badge ok">Relais actif</span> ${n} imprimante(s) Windows trouvée(s)`; }
-    catch { el.innerHTML = '<span class="badge bad">Relais arrêté</span> lancez <b>imprimante-relais.cmd</b> sur ce PC pour imprimer sur les imprimantes USB / Windows'; }
+    catch (err) {
+      el.innerHTML = err.code === 'LNA' ? `<span class="badge bad">Bloqué par Chrome</span> ${lnaHelp()}`
+        : '<span class="badge bad">Relais arrêté</span> lancez <b>imprimante-relais.cmd</b> sur ce PC pour imprimer sur les imprimantes USB / Windows';
+    }
   }, 0);
   return `<div class="card" id="printersCard">
     <h3>${icon('qr')} Imprimantes d'étiquettes</h3>
@@ -343,3 +358,13 @@ function printersCard() {
     </div></div>`;
 }
 ACTIONS.printerUse = (d) => { LabelPrinter.setCfg({ active: d.id }); toast(`Imprimante utilisée : ${LabelPrinter.profile().name}`); render(); };
+
+// Aide : autoriser l'accès au réseau local (relais d'impression sur ce PC)
+function lnaHelp() {
+  const url = `chrome://settings/content/siteDetails?site=${encodeURIComponent(location.origin)}`;
+  return `Chrome empêche ce site de joindre le relais d'impression de ce PC. Pour l'autoriser :
+    <ol class="lp-steps"><li>cliquez sur l'icône à gauche de l'adresse (ou ⋮ → Informations sur l'application si ReSale est installé) → <b>Paramètres du site</b> ;</li>
+    <li>à la ligne <b>Accès au réseau local</b> (ou « Appareils du réseau local »), choisissez <b>Autoriser</b> ;</li>
+    <li>rechargez la page.</li></ol>
+    <span class="hint">Ou collez cette adresse dans un nouvel onglet : <code class="lp-code">${esc(url)}</code></span>`;
+}
