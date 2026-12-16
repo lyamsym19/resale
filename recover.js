@@ -73,16 +73,19 @@ function makeRecoverSpace(K) {
   const labelData = (e) => ({ url: refUrl(e), ref: e.ref || '', farm: unitName(e), line: `${fmtDate(e.date)} · ${moneyTxt(e.amount)}`, cat: fcPath(e.catId), sup: e.supplier || '', color: unitColorOf(e) });
   // Une étiquette par page, au format exact de l'imprimante (tailles en mm)
   function labelOneHtml(d, [w, h]) {
-    const q = h - 4, f = (k) => `${(h * k).toFixed(2)}mm`;
-    return `<div class="qr-one" style="--u:${d.color};width:${w}mm;height:${h}mm">${qrSvg(d.url, 100).replace('width="100" height="100"', `style="width:${q}mm;height:${q}mm"`)}<div class="ql-txt"><div class="ql-farm" style="font-size:${f(0.1)}">${esc(d.farm)}</div><div class="ql-ref" style="font-size:${f(0.16)}">${esc(d.ref)}</div><div style="font-size:${f(0.09)}">${esc(d.line)}</div><div class="ql-cat" style="font-size:${f(0.08)}">${esc(d.cat)}</div>${d.sup ? `<div class="ql-cat" style="font-size:${f(0.08)}">${esc(d.sup)}</div>` : ''}</div></div>`;
+    const row = LabelPrinter.layout(w, h) === 'row';
+    const q = row ? Math.min(h - 4, w * 0.5) : Math.min(w - 4, h * 0.58), tw = row ? w - q - 5.5 : w - 4;
+    const base = row ? Math.min(h, tw * 1.4) : Math.min(w * 0.7, (h - q - 3) / 0.62), f = (k) => `${(base * k).toFixed(2)}mm`;
+    const rf = `${Math.min(base * 0.16, tw / (Math.max(4, d.ref.length) * 0.62)).toFixed(2)}mm`;
+    return `<div class="qr-one${row ? '' : ' col'}" style="--u:${d.color};width:${w}mm;height:${h}mm">${qrSvg(d.url, 100).replace('width="100" height="100"', `style="width:${q.toFixed(2)}mm;height:${q.toFixed(2)}mm"`)}<div class="ql-txt"><div class="ql-farm" style="font-size:${f(0.1)}">${esc(d.farm)}</div><div class="ql-ref" style="font-size:${rf}">${esc(d.ref)}</div><div style="font-size:${Math.min(base * 0.09, tw / (Math.max(8, d.line.length) * 0.5)).toFixed(2)}mm">${esc(d.line)}</div><div class="ql-cat" style="font-size:${f(0.08)}">${esc(d.cat)}</div>${d.sup ? `<div class="ql-cat" style="font-size:${f(0.08)}">${esc(d.sup)}</div>` : ''}</div></div>`;
   }
   let lpBusy = false;
   async function printLabels(list, { test = false } = {}) {
     if (!list.length) return toast('Aucune dépense', 'warn');
     if (!test && ensureRefs()) save();
-    const c = LabelPrinter.cfg(), copies = Math.min(5, Math.max(1, parseInt(c.copies, 10) || 1));
+    const c = LabelPrinter.cfg(), prof = LabelPrinter.profile(c), copies = Math.min(5, Math.max(1, parseInt(c.copies, 10) || 1));
     const data = list.map((e) => (test ? e : labelData(e)));
-    if (c.type === 'bt') {
+    if (prof.out === 'bt') {
       if (lpBusy) return toast('Impression en cours…', 'warn');
       lpBusy = true;
       try {
@@ -96,7 +99,7 @@ function makeRecoverSpace(K) {
       } finally { lpBusy = false; }
       return;
     }
-    const sz = LabelPrinter.size(c);
+    const sz = LabelPrinter.size(prof);
     const many = data.flatMap((d) => Array(copies).fill(d));
     $('#print').innerHTML = sz ? `<div class="qr-roll">${many.map((d) => labelOneHtml(d, sz)).join('')}</div>` : `<div class="p-page qr-sheet">${many.map((d) => labelHtml(d)).join('')}</div>`;
     let st = document.getElementById('lp-page');
@@ -105,42 +108,124 @@ function makeRecoverSpace(K) {
   }
   window.addEventListener('afterprint', () => document.getElementById('lp-page')?.remove());
   function printerForm() {
-    const c = LabelPrinter.cfg(), bt = !!navigator.bluetooth;
+    const bt = !!navigator.bluetooth;
     const kiosk = `"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" --kiosk-printing --app=${location.origin}${location.pathname}`;
     const sample = { url: `${location.origin}${location.pathname}#/${K.key}-ref/TEST`, ref: `${unitPrefix(curUnit())}-${today().slice(0, 4)}-0000`, farm: farmName(), line: `${fmtDate(today())} · ${moneyTxt(1234.5)}`, cat: 'Étiquette de test', sup: '', color: unitColor(curUnit()) };
+    const c0 = LabelPrinter.cfg();
     openModal({
-      title: 'Imprimante d\'étiquettes QR',
-      body: `<div class="form-grid">
-        ${field('Imprimante', sel('type', [['system', 'Imprimante de l\'ordinateur / du téléphone'], ['bt', 'Imprimante thermique Bluetooth (impression directe)']], c.type), 'full')}
-        <div class="full lp-sys">${field('Format des étiquettes', sel('size', LabelPrinter.SIZE_LABELS, c.size))}</div>
-        <div class="full lp-bt">${field('Largeur du papier', sel('dots', [['384', '58 mm (384 points)'], ['576', '80 mm (576 points)']], String(c.dots)))}
-          <div class="lp-status"><span id="lpState">${LabelPrinter.isConnected() ? `Connectée : <b>${esc(c.btName)}</b>` : c.btName ? `Dernière imprimante : <b>${esc(c.btName)}</b> (se reconnecte à l'impression)` : 'Aucune imprimante connectée'}</span>
+      title: 'Profils d\'imprimante',
+      body: `<p class="hint lp-intro">La taille des étiquettes de chaque imprimante. Mettez la même taille que dans les réglages de l'imprimante. Le ticket s'adapte : large → QR à gauche, haut → QR en haut. Gardé sur cet appareil.</p>
+      <div class="lp-list" id="lpList"></div>
+      <h3 class="lp-edt" id="lpEdTitle"></h3>
+      <div class="form-grid">
+        ${field('Nom', inp('pname', '', 'maxlength="40" placeholder="ex. Xprinter 45×35"'), 'full')}
+        <div class="full lp-wh">${field('Largeur (mm)', numInp('pw', '', 'min="10" max="300"'))}${field('Hauteur (mm)', numInp('ph', '', 'min="10" max="300"'))}<button type="button" class="btn lp-swap" id="lpSwap" title="Inverser largeur et hauteur">⇄</button></div>
+        ${field('Imprimante', sel('pout', LabelPrinter.OUTS, 'system'), 'full')}
+        <div class="full lp-bt"><div class="lp-status"><span id="lpState">${LabelPrinter.isConnected() ? `Connectée : <b>${esc(c0.btName)}</b>` : c0.btName ? `Dernière imprimante : <b>${esc(c0.btName)}</b> (se reconnecte à l'impression)` : 'Aucune imprimante connectée'}</span>
           <button type="button" class="btn sm" id="lpConnect" ${bt ? '' : 'disabled'}>${icon('swap')} Connecter une imprimante</button></div>
           ${bt ? '' : '<p class="banner warn"><span>Le Bluetooth web n\'est pas disponible dans ce navigateur. Utilisez Chrome ou Edge (Android ou PC).</span></p>'}</div>
-        ${field('Copies par étiquette', numInp('copies', c.copies, 'min="1" max="5" step="1"'))}
-        <label class="check full"><input type="checkbox" name="auto" ${c.auto ? 'checked' : ''}> Imprimer l'étiquette automatiquement à l'enregistrement d'une nouvelle dépense</label>
+        <div class="full lp-prev-wrap"><span class="hint" id="lpPrevTxt"></span><div class="lp-prev" id="lpPrev"></div></div>
+        <div class="full lp-acts"><button type="button" class="btn" id="lpNew">${icon('plus')} Nouveau profil</button><button type="button" class="btn danger ghost" id="lpDel">${icon('trash')}</button><span class="spacer"></span><button type="button" class="btn primary" id="lpSave">✓ Enregistrer le profil</button></div>
+      </div>
+      <div class="form-grid lp-gen">
+        ${field('Copies par étiquette', numInp('copies', c0.copies, 'min="1" max="5" step="1"'))}
+        <label class="check full"><input type="checkbox" name="auto" ${c0.auto ? 'checked' : ''}> Imprimer l'étiquette automatiquement à l'enregistrement d'une nouvelle dépense</label>
       </div>
       <div class="lp-sys lp-help"><b>Impression sans fenêtre sur PC :</b> la fenêtre d'impression du navigateur ne peut pas être supprimée par un site. Pour imprimer directement sur l'imprimante par défaut de Windows, ouvrez l'application avec ce raccourci (Chrome fermé avant) :
         <code id="lpKiosk">${esc(kiosk)}</code><button type="button" class="btn sm" id="lpCopy">${icon('archive')} Copier</button>
-        <span class="hint">Mettez l'imprimante d'étiquettes comme imprimante par défaut de Windows. Pour Edge, remplacez le chemin par celui de msedge.exe.</span></div>
-      <div class="lp-bt lp-help"><b>Bluetooth :</b> imprimantes thermiques ESC/POS (58 / 80 mm) en Bluetooth basse consommation. Choisissez-la une fois avec « Connecter » ; ensuite le bouton Étiquette imprime directement, sans fenêtre.</div>`,
-      submitLabel: 'Enregistrer',
+        <span class="hint">Mettez l'imprimante d'étiquettes comme imprimante par défaut de Windows, avec la même taille de papier que le profil. Pour Edge, remplacez le chemin par celui de msedge.exe.</span></div>
+      <div class="lp-bt lp-help"><b>Bluetooth :</b> imprimantes thermiques ESC/POS en Bluetooth basse consommation. Choisissez-la une fois avec « Connecter » ; ensuite le bouton Étiquette imprime directement, sans fenêtre, à la taille du profil.</div>`,
+      submitLabel: 'Enregistrer et fermer',
       footExtra: `<button type="button" class="btn" id="lpTest">${icon('print')} Imprimer un test</button>`,
       onMount(form) {
-        const show = () => { const b = form.type.value === 'bt'; form.closest('dialog').querySelectorAll('.lp-bt').forEach((x) => (x.hidden = !b)); form.closest('dialog').querySelectorAll('.lp-sys').forEach((x) => (x.hidden = b)); };
-        const keep = () => LabelPrinter.setCfg({ type: form.type.value, size: form.size.value, dots: +form.dots.value || 384, copies: Math.min(5, Math.max(1, parseInt(form.copies.value, 10) || 1)), auto: form.auto.checked });
-        form.type.addEventListener('change', show); show();
-        form.querySelector('#lpConnect')?.addEventListener('click', async () => {
-          const stEl = form.querySelector('#lpState');
+        const dlg = form.closest('dialog'), q = (s) => dlg.querySelector(s);
+        let editId = LabelPrinter.profile().id;
+        const list = () => LabelPrinter.profiles();
+        const put = (l, active) => LabelPrinter.setCfg({ profiles: l, ...(active ? { active } : {}) });
+        const desc = (p) => (p.out === 'a4' ? 'planche A4' : `${p.w} × ${p.h} mm · ${LabelPrinter.orient(p.w, p.h)}`);
+        const outName = (p) => (p.out === 'bt' ? 'Bluetooth direct' : p.out === 'a4' ? 'Planche A4' : 'Fenêtre d\'impression');
+        const renderList = () => {
+          const act = LabelPrinter.profile().id;
+          q('#lpList').innerHTML = list().map((p) => `<div class="lp-item${p.id === act ? ' on' : ''}${p.id === editId ? ' ed' : ''}" data-id="${p.id}">
+            <label class="lp-use"><input type="radio" name="lpActive" value="${p.id}" ${p.id === act ? 'checked' : ''}> <span>${p.id === act ? 'Utilisé' : 'Utiliser'}</span></label>
+            <div class="lp-name"><b>${esc(p.name)}</b><small>${esc(outName(p))}</small></div>
+            <span class="lp-dim">${esc(desc(p))}</span>
+            <button type="button" class="icon-btn lp-edit" data-id="${p.id}" title="Modifier">${icon('edit')}</button></div>`).join('');
+        };
+        const vals = () => ({ name: form.pname.value.trim(), w: Math.round(parseFloat(form.pw.value) * 10) / 10, h: Math.round(parseFloat(form.ph.value) * 10) / 10, out: form.pout.value });
+        const show = () => {
+          const o = form.pout.value;
+          dlg.querySelectorAll('.lp-bt').forEach((x) => (x.hidden = o !== 'bt'));
+          dlg.querySelectorAll('.lp-sys').forEach((x) => (x.hidden = o === 'bt'));
+          q('.lp-wh').hidden = o === 'a4';
+          preview();
+        };
+        const preview = () => {
+          const v = vals(), box = q('#lpPrev'), t = q('#lpPrevTxt');
+          if (v.out === 'a4') { box.innerHTML = ''; t.textContent = 'Planche A4 : 24 étiquettes par feuille.'; return; }
+          if (!(v.w >= 10 && v.h >= 10)) { box.innerHTML = ''; t.textContent = ''; return; }
+          const p = { w: v.w, h: v.h }, cv = LabelPrinter.canvas(sample, ...LabelPrinter.dotsOf(p));
+          const k = Math.min(260 / v.w, 150 / v.h);
+          cv.style.width = `${Math.round(v.w * k)}px`; cv.style.height = `${Math.round(v.h * k)}px`;
+          box.replaceChildren(cv);
+          t.textContent = `Aperçu ${v.w} × ${v.h} mm — ${LabelPrinter.layout(v.w, v.h) === 'row' ? 'QR à gauche' : 'QR en haut'}`;
+        };
+        const load = (id) => {
+          const p = list().find((x) => x.id === id);
+          editId = p ? p.id : null;
+          q('#lpEdTitle').textContent = p ? `Modifier « ${p.name} »` : 'Nouveau profil';
+          form.pname.value = p ? p.name : '';
+          form.pw.value = p ? p.w : 50; form.ph.value = p ? p.h : 30;
+          form.pout.value = p ? p.out : (LabelPrinter.profile().out === 'bt' ? 'bt' : 'system');
+          q('#lpDel').hidden = !p || list().length < 2;
+          renderList(); show();
+          if (!p) form.pname.focus();
+        };
+        const saveProfile = (quiet) => {
+          const v = vals();
+          if (!v.name) { if (!quiet) { toast('Donnez un nom au profil', 'warn'); form.pname.focus(); } return false; }
+          if (v.out !== 'a4' && !(v.w >= 10 && v.w <= 300 && v.h >= 10 && v.h <= 300)) { if (!quiet) toast('Largeur et hauteur : entre 10 et 300 mm', 'warn'); return false; }
+          if (v.out === 'a4') { v.w = 210; v.h = 297; }
+          const l = list().map((x) => ({ ...x }));
+          const i = l.findIndex((x) => x.id === editId);
+          if (i >= 0) l[i] = { ...l[i], ...v };
+          else { editId = `p${Date.now().toString(36)}`; l.push({ id: editId, ...v }); }
+          put(l, i >= 0 ? null : editId);
+          return true;
+        };
+        q('#lpList').addEventListener('change', (e) => { if (e.target.name === 'lpActive') { put(list(), e.target.value); load(e.target.value); toast(`Profil utilisé : ${LabelPrinter.profile().name}`); } });
+        q('#lpList').addEventListener('click', (e) => { const b = e.target.closest('.lp-edit'); if (b) load(b.dataset.id); });
+        q('#lpSwap').addEventListener('click', () => { const w = form.pw.value; form.pw.value = form.ph.value; form.ph.value = w; preview(); });
+        q('#lpNew').addEventListener('click', () => load(null));
+        q('#lpDel').addEventListener('click', () => {
+          const p = list().find((x) => x.id === editId);
+          if (!p || list().length < 2 || !confirm(`Supprimer le profil « ${p.name} » ?`)) return;
+          const l = list().filter((x) => x.id !== editId);
+          put(l, LabelPrinter.profile().id === editId ? l[0].id : null);
+          load(LabelPrinter.profile().id); toast('Profil supprimé');
+        });
+        q('#lpSave').addEventListener('click', () => { if (saveProfile()) { load(editId); toast('Profil enregistré'); } });
+        ['pw', 'ph'].forEach((n) => form[n].addEventListener('input', preview));
+        form.pout.addEventListener('change', show);
+        q('#lpConnect')?.addEventListener('click', async () => {
+          const stEl = q('#lpState');
           try { stEl.textContent = 'Recherche…'; const name = await LabelPrinter.btConnect(true); stEl.innerHTML = `Connectée : <b>${esc(name)}</b>`; toast(`Imprimante connectée : ${name}`); }
           catch (err) { stEl.textContent = err?.name === 'NotFoundError' ? 'Aucune imprimante choisie' : `Échec : ${err?.message || err}`; }
         });
-        form.querySelector('#lpCopy')?.addEventListener('click', async () => { try { await navigator.clipboard.writeText(kiosk); toast('Raccourci copié'); } catch { toast('Copie impossible : sélectionnez le texte', 'warn'); } });
-        form.closest('dialog').querySelector('#lpTest')?.addEventListener('click', () => { keep(); printLabels([sample], { test: true }); });
+        q('#lpCopy')?.addEventListener('click', async () => { try { await navigator.clipboard.writeText(kiosk); toast('Raccourci copié'); } catch { toast('Copie impossible : sélectionnez le texte', 'warn'); } });
+        const keepGen = () => LabelPrinter.setCfg({ copies: Math.min(5, Math.max(1, parseInt(form.copies.value, 10) || 1)), auto: form.auto.checked });
+        q('#lpTest').addEventListener('click', () => {
+          if (!saveProfile()) return;
+          if (LabelPrinter.profile().id !== editId) put(list(), editId);
+          keepGen(); load(editId); printLabels([sample], { test: true });
+        });
+        form._lpSave = () => saveProfile();
+        load(editId);
       },
-      onSubmit(f) {
-        LabelPrinter.setCfg({ type: f.type, size: f.size, dots: +f.dots || 384, copies: Math.min(5, Math.max(1, parseInt(f.copies, 10) || 1)), auto: f.auto === 'on' });
-        toast('Imprimante enregistrée (sur cet appareil)');
+      onSubmit(f, form) {
+        if (!form._lpSave()) return false;
+        LabelPrinter.setCfg({ copies: Math.min(5, Math.max(1, parseInt(f.copies, 10) || 1)), auto: f.auto === 'on' });
+        toast(`Imprimante : ${LabelPrinter.profile().name} (sur cet appareil)`);
       },
     });
   }

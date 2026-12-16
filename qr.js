@@ -185,27 +185,54 @@ async function compressImage(file, max = 1600, quality = 0.72) {
 const LabelPrinter = (() => {
   const PREF = 'resale-label-printer';
   const SIZES = { a4: null, '50x30': [50, 30], '40x30': [40, 30], '60x40': [60, 40], '62x29': [62, 29], '100x50': [100, 50], '58roll': [58, 34], '80roll': [80, 45] };
-  const SIZE_LABELS = [['a4', 'Feuille A4 (planche de 24 étiquettes)'], ['50x30', 'Étiquette 50 × 30 mm'], ['40x30', 'Étiquette 40 × 30 mm'], ['60x40', 'Étiquette 60 × 40 mm'], ['62x29', 'Étiquette 62 × 29 mm (Brother)'], ['100x50', 'Étiquette 100 × 50 mm'], ['58roll', 'Rouleau ticket 58 mm'], ['80roll', 'Rouleau ticket 80 mm']];
   const BT_SVCS = ['000018f0-0000-1000-8000-00805f9b34fb', 'e7810a71-73ae-499d-8c15-faa9aef0c3f2', '0000ffe0-0000-1000-8000-00805f9b34fb', '0000ff00-0000-1000-8000-00805f9b34fb', '49535343-fe7d-4ae5-8fa9-9fafd205e455', '0000fee7-0000-1000-8000-00805f9b34fb', '0000ae30-0000-1000-8000-00805f9b34fb', '0000af30-0000-1000-8000-00805f9b34fb'];
-  const DEF = { type: 'system', size: 'a4', dots: 384, copies: 1, auto: false, btId: '', btName: '' };
+  const DEF = { type: 'system', size: 'a4', dots: 384, copies: 1, auto: false, btId: '', btName: '', profiles: null, active: '' };
   const cfg = () => { try { return { ...DEF, ...JSON.parse(localStorage.getItem(PREF) || '{}') }; } catch { return { ...DEF }; } };
   const setCfg = (c) => localStorage.setItem(PREF, JSON.stringify({ ...cfg(), ...c }));
 
-  // Étiquette dessinée (pour l'imprimante thermique) : QR à gauche, texte à droite
-  function canvas(d, W = 384) {
-    const H = Math.round(W * 0.5), c = document.createElement('canvas'); c.width = W; c.height = H;
+  // Profils : nom + taille en mm + sortie (fenêtre d'impression, Bluetooth direct, planche A4)
+  const OUTS = [['system', '— Fenêtre d\'impression du navigateur —'], ['bt', 'Imprimante thermique Bluetooth (impression directe)'], ['a4', 'Planche A4 (24 étiquettes, imprimante normale)']];
+  function profiles(c = cfg()) {
+    if (Array.isArray(c.profiles) && c.profiles.length) return c.profiles;
+    let p; // reprise de l'ancien réglage
+    if (c.type === 'bt') { const w = c.dots >= 576 ? 72 : 48; p = { name: `Ticket ${c.dots >= 576 ? 80 : 58} mm`, w, h: Math.round(w / 2), out: 'bt' }; }
+    else if (SIZES[c.size]) { const [w, h] = SIZES[c.size]; p = { name: `Étiquette ${w}×${h}`, w, h, out: 'system' }; }
+    else p = { name: 'Planche A4', w: 210, h: 297, out: 'a4' };
+    return [{ id: 'p1', ...p }];
+  }
+  const profile = (c = cfg()) => { const l = profiles(c); return l.find((p) => p.id === c.active) || l[0]; };
+  const size = (p = profile()) => (p.out === 'a4' ? null : [p.w, p.h]);
+  const layout = (w, h) => (w > h * 1.1 ? 'row' : 'col'); // large → QR à gauche, haut ou carré → QR en haut
+  const orient = (w, h) => (w > h ? 'paysage' : w < h ? 'portrait' : 'carré');
+  // Taille en points pour l'imprimante thermique (8 points / mm, 203 dpi ; 576 points max = 72 mm)
+  function dotsOf(p = profile()) {
+    const W = Math.max(64, Math.min(576, Math.round((p.w * 8) / 8) * 8));
+    return [W, Math.max(48, Math.round((p.h * W) / p.w))];
+  }
+
+  // Étiquette dessinée (imprimante thermique et aperçu) : s'adapte à la forme du ticket
+  function canvas(d, W = 384, H = Math.round(W * 0.5)) {
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
     const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.fillStyle = '#000';
-    const pad = Math.round(W * 0.025);
-    let m = qrMatrix(d.url), sc = Math.floor((H - 2 * pad) / m.length);
-    if (sc < 3) { m = qrMatrix(d.ref); sc = Math.floor((H - 2 * pad) / m.length); }
-    const qs = m.length * sc, qy = Math.round((H - qs) / 2);
-    m.forEach((row, y) => row.forEach((on, x) => { if (on) g.fillRect(pad + x * sc, qy + y * sc, sc, sc); }));
-    const tx = pad * 2 + qs, maxW = W - tx - pad;
-    const fit = (txt, font, size, min = 10) => { let s = size; g.font = `${font} ${s}px sans-serif`; while (s > min && g.measureText(txt).width > maxW) { s--; g.font = `${font} ${s}px sans-serif`; } let t = txt; while (t.length > 1 && g.measureText(t).width > maxW) t = `${t.slice(0, -2)}…`; return [t, s]; };
-    const lines = [[d.farm, '700', H * 0.11], [d.ref, '800', H * 0.18], [d.line, '600', H * 0.1], [d.cat, '400', H * 0.085], ...(d.sup ? [[d.sup, '400', H * 0.085]] : [])];
-    let y = Math.round(H * 0.08);
-    g.textBaseline = 'top';
-    for (const [t, w, s] of lines) { const [tt, fs] = fit(String(t || ''), w, Math.round(s)); g.fillText(tt, tx, y); y += Math.round(fs * 1.25); }
+    const row = layout(W, H) === 'row', pad = Math.max(4, Math.round(Math.min(W, H) * 0.04));
+    const room = row ? Math.min(H - 2 * pad, Math.round(W * 0.5)) : Math.min(W - 2 * pad, Math.round(H * 0.6));
+    let m = qrMatrix(d.url), sc = Math.floor(room / m.length);
+    if (sc < 3) { m = qrMatrix(d.ref || '-'); sc = Math.floor(room / m.length); }
+    sc = Math.max(1, sc);
+    const qs = m.length * sc, qx = row ? pad : Math.round((W - qs) / 2), qy = row ? Math.round((H - qs) / 2) : pad;
+    m.forEach((r, y) => r.forEach((on, x) => { if (on) g.fillRect(qx + x * sc, qy + y * sc, sc, sc); }));
+    const tx = row ? pad * 2 + qs : pad, maxW = row ? W - tx - pad : W - 2 * pad;
+    const base = row ? Math.min(H, maxW * 1.4) : Math.min(W * 0.7, (H - qs - 2 * pad) / 0.62);
+    const fit = (txt, font, sz, min = 9) => { let s = sz; g.font = `${font} ${s}px sans-serif`; while (s > min && g.measureText(txt).width > maxW) { s--; g.font = `${font} ${s}px sans-serif`; } let t = txt; while (t.length > 1 && g.measureText(t).width > maxW) t = `${t.slice(0, -2)}…`; return [t, s]; };
+    const lines = [[d.farm, '700', 0.11], [d.ref, '800', 0.18], [d.line, '600', 0.1], [d.cat, '400', 0.085], ...(d.sup ? [[d.sup, '400', 0.085]] : [])];
+    let y = row ? Math.round(H * 0.08) : qy + qs + Math.round(pad * 0.75);
+    g.textBaseline = 'top'; g.textAlign = row ? 'left' : 'center';
+    const x0 = row ? tx : W / 2;
+    for (const [t, w, k] of lines) {
+      const [tt, fs] = fit(String(t || ''), w, Math.max(9, Math.round(base * k)));
+      if (y + fs > H - 2) break;
+      g.fillText(tt, x0, y); y += Math.round(fs * 1.22);
+    }
     return c;
   }
   // Image → commandes ESC/POS (raster GS v 0, par bandes de 24 lignes)
@@ -251,8 +278,7 @@ const LabelPrinter = (() => {
       if (nr) { await c.writeValueWithoutResponse(part); await new Promise((r) => setTimeout(r, 10)); } else await c.writeValue(part);
     }
   }
-  const btPrint = (d) => btSend(escpos(canvas(d, cfg().dots)));
+  const btPrint = (d) => btSend(escpos(canvas(d, ...dotsOf())));
   const isConnected = () => !!(bt.ch && bt.dev?.gatt.connected);
-  const size = (c = cfg()) => SIZES[c.size] || null;
-  return { cfg, setCfg, SIZE_LABELS, size, canvas, escpos, btConnect, btPrint, isConnected };
+  return { cfg, setCfg, OUTS, profiles, profile, size, layout, orient, dotsOf, canvas, escpos, btConnect, btPrint, isConnected };
 })();
