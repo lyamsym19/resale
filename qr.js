@@ -317,3 +317,29 @@ const LabelPrinter = (() => {
   const isConnected = () => !!(bt.ch && bt.dev?.gatt.connected);
   return { cfg, setCfg, OUTS, profiles, profile, size, layout, orient, dotsOf, canvas, escpos, tspl, btConnect, btPrint, isConnected, pcPrinters, pcPrint, guessLang };
 })();
+
+// Carte « Imprimantes d'étiquettes » des Paramètres
+function printersCard() {
+  const c = LabelPrinter.cfg(), l = LabelPrinter.profiles(c), act = LabelPrinter.profile(c).id;
+  const outTxt = (p) => (p.out === 'pc' ? `PC : ${p.printer || '?'}${p.lang === 'tspl' ? ' · TSPL' : p.lang === 'escpos' ? ' · ESC/POS' : ' · pilote'}` : p.out === 'bt' ? `Bluetooth direct${c.btName ? ` : ${c.btName}` : ''}` : p.out === 'a4' ? 'Planche A4' : 'Fenêtre d\'impression du navigateur');
+  const rows = l.map((p) => `<div class="lp-item${p.id === act ? ' on' : ''}">
+      ${p.id === act ? `<span class="badge ok">Utilisée</span>` : `<button type="button" class="btn sm" data-action="printerUse" data-id="${esc(p.id)}">Utiliser</button>`}
+      <div class="lp-name"><b>${esc(p.name)}</b><small>${esc(outTxt(p))}</small></div>
+      <span class="lp-dim">${p.out === 'a4' ? 'A4' : `${p.w} × ${p.h} mm`}</span>
+      <button type="button" class="icon-btn" data-action="farmPrinter" data-id="${esc(p.id)}" title="Modifier / tester">${icon('edit')}</button></div>`).join('');
+  if (l.some((p) => p.out === 'pc')) setTimeout(async () => {
+    const el = document.getElementById('lpRelay'); if (!el) return;
+    try { const n = (await LabelPrinter.pcPrinters()).length; el.innerHTML = `<span class="badge ok">Relais actif</span> ${n} imprimante(s) Windows trouvée(s)`; }
+    catch { el.innerHTML = '<span class="badge bad">Relais arrêté</span> lancez <b>imprimante-relais.cmd</b> sur ce PC pour imprimer sur les imprimantes USB / Windows'; }
+  }, 0);
+  return `<div class="card" id="printersCard">
+    <h3>${icon('qr')} Imprimantes d'étiquettes</h3>
+    <p class="muted small">Imprimantes des étiquettes QR des dépenses, réglées sur cet appareil. L'imprimante « utilisée » sert à tous les boutons d'impression d'étiquette.</p>
+    <div class="lp-list">${rows}</div>
+    ${l.some((p) => p.out === 'pc') ? '<p class="small" id="lpRelay" style="margin-top:10px">Vérification du relais d\'impression…</p>' : ''}
+    <div class="actions-row" style="margin-top:12px">
+      <button type="button" class="btn primary" data-action="farmPrinter" data-new="1">${icon('plus')} Ajouter une imprimante</button>
+      <button type="button" class="btn" data-action="farmPrinter">${icon('settings')} Gérer et tester</button>
+    </div></div>`;
+}
+ACTIONS.printerUse = (d) => { LabelPrinter.setCfg({ active: d.id }); toast(`Imprimante utilisée : ${LabelPrinter.profile().name}`); render(); };

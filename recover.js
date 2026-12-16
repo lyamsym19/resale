@@ -118,7 +118,7 @@ function makeRecoverSpace(K) {
     setTimeout(() => window.print(), 60);
   }
   window.addEventListener('afterprint', () => document.getElementById('lp-page')?.remove());
-  function printerForm() {
+  function printerForm(o = {}) {
     const bt = !!navigator.bluetooth;
     const kiosk = `"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" --kiosk-printing --app=${location.origin}${location.pathname}`;
     const sample = { url: `${location.origin}${location.pathname}#/${K.key}-ref/TEST`, ref: `${unitPrefix(curUnit())}-${today().slice(0, 4)}-0000`, farm: farmName(), line: `${fmtDate(today())} · ${moneyTxt(1234.5)}`, cat: 'Étiquette de test', sup: '', color: unitColor(curUnit()) };
@@ -156,7 +156,8 @@ function makeRecoverSpace(K) {
       footExtra: `<button type="button" class="btn" id="lpTest">${icon('print')} Imprimer un test</button>`,
       onMount(form) {
         const dlg = form.closest('dialog'), q = (s) => dlg.querySelector(s);
-        let editId = LabelPrinter.profile().id;
+        let editId = LabelPrinter.profiles().some((x) => x.id === o.id) ? o.id : LabelPrinter.profile().id;
+        modal.addEventListener('close', () => { if (/^#\/settings/.test(location.hash)) setTimeout(render, 0); }, { once: true }); // la carte des Paramètres se met à jour
         const list = () => LabelPrinter.profiles();
         const put = (l, active) => LabelPrinter.setCfg({ profiles: l, ...(active ? { active } : {}) });
         const desc = (p) => (p.out === 'a4' ? 'planche A4' : `${p.w} × ${p.h} mm · ${LabelPrinter.orient(p.w, p.h)}`);
@@ -263,12 +264,13 @@ function makeRecoverSpace(K) {
           keepGen(); load(editId); printLabels([sample], { test: true });
         });
         form._lpSave = () => saveProfile();
-        load(editId);
+        load(o.new ? null : editId);
       },
       onSubmit(f, form) {
         if (!form._lpSave()) return false;
         LabelPrinter.setCfg({ copies: Math.min(5, Math.max(1, parseInt(f.copies, 10) || 1)), auto: f.auto === 'on' });
         toast(`Imprimante : ${LabelPrinter.profile().name} (sur cet appareil)`);
+        if (/^#\/settings/.test(location.hash)) setTimeout(render, 50);
       },
     });
   }
@@ -957,7 +959,7 @@ function makeRecoverSpace(K) {
     [`${K.key}Exp`]: (d) => farmExpForm(d.id),
     [`${K.key}ExpDel`]: (d) => farmExpDelete(d.id),
     [`${K.key}ExpLabel`]: (d) => { const e = byId(db[K.exps], d.id); if (e) printLabels([e]); },
-    [`${K.key}Printer`]: () => printerForm(),
+    [`${K.key}Printer`]: (d) => printerForm(d || {}),
     [`${K.key}ReportLabels`]: (d) => { const r = byId(db[K.reps], d.id); if (r) printLabels(repExpenses(r).filter(fCounted)); },
     [`${K.key}ReportPrintRc`]: async (d) => {
       const r = byId(db[K.reps], d.id); if (!r) return;

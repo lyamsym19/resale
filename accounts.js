@@ -342,6 +342,15 @@ ROUTES.settings = () => {
   if (isAdmin()) return fullSettings();
   return { title: 'Paramètres', html: appearanceCard() + securityCard() + expenseCatsCard() + '<p class="hint">Les autres réglages (synchronisation, sauvegardes, entreprise) sont réservés aux administrateurs.</p>' };
 };
+// Imprimantes d'étiquettes : carte dans les Paramètres (réglage propre à cet appareil, pour tous les rôles)
+{
+  const base = ROUTES.settings;
+  ROUTES.settings = () => {
+    const r = base(), card = printersCard(), mark = '<p class="muted small" style="margin-top:16px">ReSale';
+    r.html = r.html.includes(mark) ? r.html.replace(mark, card + mark) : r.html + card;
+    return r;
+  };
+}
 const adminOnly = (fn) => (...a) => (isAdmin() ? fn(...a) : toast('Action réservée aux administrateurs', 'warn'));
 for (const k of ['resetData', 'loadDemo', 'restoreBackup', 'restoreDriveBackup', 'syncLogout', 'driveConnect', 'manageUsers', 'backupNow']) if (ACTIONS[k]) ACTIONS[k] = adminOnly(ACTIONS[k]);
 const baseImportData = importData;
