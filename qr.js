@@ -339,14 +339,30 @@ const LabelPrinter = (() => {
   return { cfg, setCfg, OUTS, profiles, profile, size, layout, orient, dotsOf, canvas, escpos, tspl, btConnect, btPrint, isConnected, pcPrinters, pcPrint, guessLang, lnaState, shifted };
 })();
 
+// Ce qui imprime un profil : ⚡ = directement sur l'imprimante, sans fenêtre
+function lpOutTxt(p) {
+  if (p.out === 'pc') return `⚡ ${p.printer || '?'}`;
+  if (p.out === 'bt') { const n = LabelPrinter.cfg().btName; return `⚡ Bluetooth${n ? ` : ${n}` : ''}`; }
+  return p.out === 'a4' ? '📄 Planche A4' : '— Fenêtre d\'impression du navigateur —';
+}
+const lpSize = (p) => (p.out === 'a4' ? 'A4' : `${p.w} × ${p.h} mm`);
+// À côté des boutons d'impression : le profil utilisé (liste) + ⚙ pour gérer les profils
+function printerPick(action) {
+  const c = LabelPrinter.cfg(), cur = LabelPrinter.profile(c).id;
+  return `<span class="lp-pick"><select class="lp-pick-sel" title="Taille du papier de l'étiquette QR">${LabelPrinter.profiles(c).map((p) => `<option value="${esc(p.id)}" ${p.id === cur ? 'selected' : ''}>${['pc', 'bt'].includes(p.out) ? '⚡' : '🖨'} ${esc(p.name)} · ${lpSize(p)}</option>`).join('')}</select><button type="button" class="btn" data-action="${action}" title="Profils d'imprimante">${icon('settings')}</button></span>`;
+}
+document.addEventListener('change', (e) => {
+  if (!e.target.matches?.('.lp-pick-sel')) return;
+  LabelPrinter.setCfg({ active: e.target.value }); toast(`Imprimante : ${LabelPrinter.profile().name}`);
+});
+
 // Carte « Imprimantes d'étiquettes » des Paramètres
 function printersCard() {
   const c = LabelPrinter.cfg(), l = LabelPrinter.profiles(c), act = LabelPrinter.profile(c).id;
-  const outTxt = (p) => (p.out === 'pc' ? `PC : ${p.printer || '?'}${p.lang === 'tspl' ? ' · TSPL' : p.lang === 'escpos' ? ' · ESC/POS' : ' · pilote'}` : p.out === 'bt' ? `Bluetooth direct${c.btName ? ` : ${c.btName}` : ''}` : p.out === 'a4' ? 'Planche A4' : 'Fenêtre d\'impression du navigateur');
   const rows = l.map((p) => `<div class="lp-item${p.id === act ? ' on' : ''}">
-      ${p.id === act ? `<span class="badge ok">Utilisée</span>` : `<button type="button" class="btn sm" data-action="printerUse" data-id="${esc(p.id)}">Utiliser</button>`}
-      <div class="lp-name"><b>${esc(p.name)}</b><small>${esc(outTxt(p))}</small></div>
-      <span class="lp-dim">${p.out === 'a4' ? 'A4' : `${p.w} × ${p.h} mm`}</span>
+      ${p.id === act ? `<span class="badge ok">Utilisé</span>` : `<button type="button" class="btn sm" data-action="printerUse" data-id="${esc(p.id)}">Utiliser</button>`}
+      <div class="lp-name"><b>${esc(p.name)}</b><small>${esc(lpOutTxt(p))}</small></div>
+      <span class="lp-dim">${lpSize(p)}</span>
       <button type="button" class="icon-btn" data-action="farmPrinter" data-id="${esc(p.id)}" title="Modifier / tester">${icon('edit')}</button></div>`).join('');
   if (l.some((p) => p.out === 'pc')) setTimeout(async () => {
     const el = document.getElementById('lpRelay'); if (!el) return;

@@ -125,37 +125,33 @@ function makeRecoverSpace(K) {
     const c0 = LabelPrinter.cfg();
     openModal({
       title: 'Profils d\'imprimante',
+      readOnly: true,
       body: `<p class="hint lp-intro">La taille des étiquettes de chaque imprimante. Mettez la même taille que dans les réglages de l'imprimante. Le ticket s'adapte : large → QR à gauche, haut → QR en haut. Gardé sur cet appareil.</p>
       <div class="lp-list" id="lpList"></div>
       <h3 class="lp-edt" id="lpEdTitle"></h3>
-      <div class="form-grid">
-        ${field('Nom', inp('pname', '', 'maxlength="40" placeholder="ex. Xprinter 45×35"'), 'full')}
-        <div class="full lp-wh">${field('Largeur (mm)', numInp('pw', '', 'min="10" max="300"'))}${field('Hauteur (mm)', numInp('ph', '', 'min="10" max="300"'))}<button type="button" class="btn lp-swap" id="lpSwap" title="Inverser largeur et hauteur">⇄</button></div>
-        ${field('Imprimante', sel('pout', LabelPrinter.OUTS, 'system'), 'full')}
-        <div class="full lp-bt"><div class="lp-status"><span id="lpState">${LabelPrinter.isConnected() ? `Connectée : <b>${esc(c0.btName)}</b>` : c0.btName ? `Dernière imprimante : <b>${esc(c0.btName)}</b> (se reconnecte à l'impression)` : 'Aucune imprimante connectée'}</span>
-          <button type="button" class="btn sm" id="lpConnect" ${bt ? '' : 'disabled'}>${icon('swap')} Connecter une imprimante</button></div>
-          ${bt ? '' : '<p class="banner warn"><span>Le Bluetooth web n\'est pas disponible dans ce navigateur. Utilisez Chrome ou Edge (Android ou PC).</span></p>'}
-          <div class="lp-usb"><span><b>Imprimante branchée en USB sur ce PC ?</b> La recherche Bluetooth ne la trouvera pas.</span><button type="button" class="btn sm primary" id="lpToPc">${icon('print')} Utiliser l'imprimante USB de ce PC</button></div></div>
-        <div class="full lp-pc">
-          <div class="lp-row2">${field('Imprimante Windows', sel('pprinter', [], ''))}<button type="button" class="btn lp-swap" id="lpRefresh" title="Rechercher les imprimantes">↻</button></div>
-          <div class="lp-row2">${field('Langage', sel('plang', [['tspl', 'TSPL — étiquettes (Xprinter, TSC…)'], ['escpos', 'ESC/POS — tickets de caisse'], ['driver', 'Pilote Windows (autres imprimantes)']], 'tspl'))}<span class="lp-gapf">${field('Espace entre étiquettes (mm)', numInp('pgap', 2, 'min="0" max="20"'))}</span></div>
-          <div class="lp-status"><span id="lpPcState"></span></div></div>
-        <div class="full lp-off"><div class="lp-row2">${field('Décalage horizontal (mm)', numInp('pox', 0, 'min="-15" max="15" step="0.5"'))}${field('Décalage vertical (mm)', numInp('poy', 0, 'min="-15" max="15" step="0.5"'))}</div>
-          <span class="hint">Si l'impression sort décalée : négatif = vers la gauche / le haut, positif = vers la droite / le bas. Ex. texte coupé à droite → −3.</span></div>
-        <div class="full lp-prev-wrap"><span class="hint" id="lpPrevTxt"></span><div class="lp-prev" id="lpPrev"></div></div>
-        <div class="full lp-acts"><button type="button" class="btn" id="lpNew">${icon('plus')} Nouveau profil</button><button type="button" class="btn danger ghost" id="lpDel">${icon('trash')}</button><span class="spacer"></span><button type="button" class="btn primary" id="lpSave">✓ Enregistrer le profil</button></div>
+      <div class="lp-form">
+        ${field('Nom', inp('pname', '', 'maxlength="40" autocomplete="off" placeholder="Xprinter 45×35"'), 'lp-full')}
+        ${field('Largeur (mm)', numInp('pw', '', 'min="10" max="300" step="0.5"'), 'lp-whf')}
+        ${field('Hauteur (mm)', numInp('ph', '', 'min="10" max="300" step="0.5"'), 'lp-whf')}
+        <button type="button" class="btn lp-swap lp-whf" id="lpSwap" title="Inverser largeur et hauteur">⇄</button>
+        ${field('Imprimante', '<select name="pdev"></select>', 'lp-full')}
+        <div class="lp-full lp-devst" id="lpDevSt" hidden></div>
       </div>
-      <div class="form-grid lp-gen">
-        ${field('Copies par étiquette', numInp('copies', c0.copies, 'min="1" max="5" step="1"'))}
-        <label class="check full"><input type="checkbox" name="auto" ${c0.auto ? 'checked' : ''}> Imprimer l'étiquette automatiquement à l'enregistrement d'une nouvelle dépense</label>
-      </div>
-      <div class="lp-sys lp-help"><b>Impression sans fenêtre sur PC :</b> la fenêtre d'impression du navigateur ne peut pas être supprimée par un site. Pour imprimer directement sur l'imprimante par défaut de Windows, ouvrez l'application avec ce raccourci (Chrome fermé avant) :
-        <code id="lpKiosk">${esc(kiosk)}</code><button type="button" class="btn sm" id="lpCopy">${icon('archive')} Copier</button>
-        <span class="hint">Mettez l'imprimante d'étiquettes comme imprimante par défaut de Windows, avec la même taille de papier que le profil. Pour Edge, remplacez le chemin par celui de msedge.exe.</span></div>
-      <div class="lp-pc lp-help"><b>Imprimante branchée sur ce PC :</b> lancez une fois <b>imprimante-relais.cmd</b> (dans le dossier ReSale) et laissez sa fenêtre ouverte, réduite. ReSale voit alors les imprimantes de Windows et imprime directement, sans fenêtre, à la taille du profil.
-        <span class="hint">Pour qu'il démarre avec Windows : touches Windows + R → <code>shell:startup</code> → mettez-y un raccourci vers imprimante-relais.cmd. Si Chrome demande l'accès aux appareils du réseau local, acceptez.</span></div>
-      <div class="lp-bt lp-help"><b>Bluetooth :</b> imprimantes thermiques ESC/POS en Bluetooth basse consommation. Choisissez-la une fois avec « Connecter » ; ensuite le bouton Étiquette imprime directement, sans fenêtre, à la taille du profil.</div>`,
-      submitLabel: 'Enregistrer et fermer',
+      <p class="hint lp-note">Avec une imprimante choisie (⚡), le bouton « Étiquette QR » imprime le ticket directement dessus, à cette taille — sans fenêtre d'impression.</p>
+      <details class="lp-adv"><summary>Réglages avancés</summary>
+        <div class="lp-adv-in">
+          <div class="lp-row2 lp-pc">${field('Langage de l\'imprimante', sel('plang', [['tspl', 'TSPL — étiquettes (Xprinter, TSC…)'], ['escpos', 'ESC/POS — tickets de caisse'], ['driver', 'Pilote Windows (autres imprimantes)']], 'tspl'))}<span class="lp-gapf">${field('Espace entre étiquettes (mm)', numInp('pgap', 2, 'min="0" max="20"'))}</span></div>
+          <div class="lp-off"><div class="lp-row2">${field('Décalage horizontal (mm)', numInp('pox', 0, 'min="-15" max="15" step="0.5"'))}${field('Décalage vertical (mm)', numInp('poy', 0, 'min="-15" max="15" step="0.5"'))}</div>
+            <span class="hint">Si l'impression sort décalée : négatif = vers la gauche / le haut, positif = vers la droite / le bas. Ex. texte coupé à droite → −3.</span></div>
+          <div class="lp-prev-wrap"><span class="hint" id="lpPrevTxt"></span><div class="lp-prev" id="lpPrev"></div></div>
+          <div class="lp-row2">${field('Copies par étiquette', numInp('copies', c0.copies, 'min="1" max="5" step="1"'))}<span></span></div>
+          <label class="check"><input type="checkbox" name="auto" ${c0.auto ? 'checked' : ''}> Imprimer l'étiquette automatiquement à l'enregistrement d'une nouvelle dépense</label>
+          <div class="lp-sys lp-help"><b>Sans fenêtre d'impression, sans relais :</b> ouvrez l'application avec ce raccourci (Chrome fermé avant) ; elle imprime alors directement sur l'imprimante par défaut de Windows.
+            <code id="lpKiosk">${esc(kiosk)}</code><button type="button" class="btn sm" id="lpCopy">${icon('archive')} Copier</button></div>
+          <div class="lp-pc lp-help"><b>Imprimante branchée sur ce PC :</b> le relais <b>imprimante-relais.cmd</b> (dossier ReSale) doit tourner sur ce PC ; <b>installer-relais-demarrage.ps1</b> le lance avec Windows.</div>
+        </div>
+      </details>
+      <div class="lp-acts"><button type="button" class="btn" id="lpNew">${icon('plus')} Nouveau profil</button><span class="spacer"></span><button type="submit" class="btn primary" id="lpSave">✓ Enregistrer le profil</button></div>`,
       footExtra: `<button type="button" class="btn" id="lpTest">${icon('print')} Imprimer un test</button>`,
       onMount(form) {
         const dlg = form.closest('dialog'), q = (s) => dlg.querySelector(s);
@@ -163,45 +159,65 @@ function makeRecoverSpace(K) {
         modal.addEventListener('close', () => { if (/^#\/settings/.test(location.hash)) setTimeout(render, 0); }, { once: true }); // la carte des Paramètres se met à jour
         const list = () => LabelPrinter.profiles();
         const put = (l, active) => LabelPrinter.setCfg({ profiles: l, ...(active ? { active } : {}) });
-        const desc = (p) => (p.out === 'a4' ? 'planche A4' : `${p.w} × ${p.h} mm · ${LabelPrinter.orient(p.w, p.h)}`);
-        const outName = (p) => (p.out === 'bt' ? 'Bluetooth direct' : p.out === 'a4' ? 'Planche A4' : p.out === 'pc' ? `PC : ${p.printer || '?'}` : 'Fenêtre d\'impression');
-        let printers = null, wantPrinter = '';
-        const fillPrinters = () => {
-          const names = (printers || []).map((x) => x.name);
-          if (wantPrinter && !names.includes(wantPrinter)) names.unshift(wantPrinter);
-          form.pprinter.innerHTML = names.length ? names.map((n) => `<option value="${esc(n)}">${esc(n)}${(printers || []).find((x) => x.name === n)?.default ? ' (par défaut)' : ''}</option>`).join('') : '<option value="">— aucune —</option>';
-          form.pprinter.value = wantPrinter || (printers || []).find((x) => LabelPrinter.guessLang(x.name) === 'tspl')?.name || (printers || []).find((x) => x.default)?.name || names[0] || '';
-          if (!wantPrinter) form.plang.value = LabelPrinter.guessLang(form.pprinter.value);
-          gapShow();
+        const desc = (p) => (p.out === 'a4' ? '210 × 297 mm' : `${p.w} × ${p.h} mm · ${LabelPrinter.orient(p.w, p.h)}`);
+        // Une seule liste « Imprimante » : fenêtre du navigateur, imprimantes de ce PC, Bluetooth, planche A4
+        let printers = null, relayErr = null, want = 'sys';
+        const devOf = (p) => (!p ? 'sys' : p.out === 'pc' ? `pc:${p.printer || ''}` : p.out === 'system' ? 'sys' : p.out);
+        const fillDev = () => {
+          const opt = (v, t, extra = '') => `<option value="${esc(v)}" ${extra}>${esc(t)}</option>`;
+          const names = (printers || []).map((x) => x.name), wp = want.startsWith('pc:') ? want.slice(3) : '';
+          form.pdev.innerHTML = opt('sys', '— Fenêtre d\'impression du navigateur —')
+            + (printers || []).map((x) => opt(`pc:${x.name}`, `⚡ ${x.name}${x.default ? ' ★' : ''}`)).join('')
+            + (wp && !names.includes(wp) ? opt(want, `⚠ ${wp} — ${printers === null ? 'recherche…' : relayErr ? 'relais arrêté' : 'introuvable'}`) : '')
+            + (printers === null ? opt('', 'Recherche des imprimantes de ce PC…', 'disabled') : '')
+            + (bt || want === 'bt' ? opt('bt', '⚡ Imprimante Bluetooth (thermique)') : '')
+            + opt('a4', '📄 Planche A4 — imprimante normale, 24 étiquettes');
+          form.pdev.value = want;
         };
         const refresh = async () => {
-          const st = q('#lpPcState');
-          st.textContent = 'Recherche des imprimantes du PC…';
-          try { printers = await LabelPrinter.pcPrinters(); st.innerHTML = `Relais actif : <b>${printers.length}</b> imprimante(s) trouvée(s)`; }
-          catch (err) { printers = []; if (err.code === 'LNA') st.innerHTML = `<span>${lnaHelp()}</span>`; else st.textContent = err.message; }
-          fillPrinters();
+          printers = null; relayErr = null; fillDev(); devState();
+          try { printers = await LabelPrinter.pcPrinters(); } catch (err) { printers = []; relayErr = err; }
+          if (!form.isConnected) return; // fenêtre fermée pendant la recherche
+          fillDev(); devState();
+        };
+        const out = () => { const d = form.pdev.value; return d.startsWith('pc:') ? 'pc' : d === 'sys' ? 'system' : d; };
+        // La ligne sous la liste : Bluetooth à connecter, ou relais du PC absent / bloqué par Chrome
+        const devState = () => {
+          const st = q('#lpDevSt'), o = out();
+          let h = '';
+          if (o === 'bt') {
+            const c = LabelPrinter.cfg();
+            h = `<span id="lpState">${LabelPrinter.isConnected() ? `Connectée : <b>${esc(c.btName)}</b>` : c.btName ? `Dernière imprimante : <b>${esc(c.btName)}</b> (se reconnecte à l'impression)` : 'Aucune imprimante Bluetooth connectée'}</span>`
+              + (bt ? `<button type="button" class="btn sm" id="lpConnect">${icon('swap')} Connecter</button>` : '<span>Bluetooth web indisponible ici : utilisez Chrome ou Edge.</span>');
+          } else if (relayErr && (o === 'pc' || (o === 'system' && !/Android|iPhone|iPad/i.test(navigator.userAgent)))) {
+            h = relayErr.code === 'LNA' ? `<span>${lnaHelp()}</span>`
+              : `<span>Les imprimantes USB de ce PC n'apparaissent pas : lancez <b>imprimante-relais.cmd</b> (dossier ReSale), puis ↻.</span>`;
+            h += `<button type="button" class="btn sm" id="lpRefresh" title="Rechercher les imprimantes">↻</button>`;
+          }
+          st.innerHTML = h; st.hidden = !h;
         };
         const gapShow = () => { q('.lp-gapf').hidden = form.plang.value !== 'tspl'; };
         const renderList = () => {
-          const act = LabelPrinter.profile().id;
-          q('#lpList').innerHTML = list().map((p) => `<div class="lp-item${p.id === act ? ' on' : ''}${p.id === editId ? ' ed' : ''}" data-id="${p.id}">
-            <label class="lp-use"><input type="radio" name="lpActive" value="${p.id}" ${p.id === act ? 'checked' : ''}> <span>${p.id === act ? 'Utilisé' : 'Utiliser'}</span></label>
-            <div class="lp-name"><b>${esc(p.name)}</b><small>${esc(outName(p))}</small></div>
+          const act = LabelPrinter.profile().id, l = list();
+          q('#lpList').innerHTML = l.map((p) => `<div class="lp-item${p.id === act ? ' on' : ''}${p.id === editId ? ' ed' : ''}" data-id="${esc(p.id)}">
+            <label class="lp-use"><input type="radio" name="lpActive" value="${esc(p.id)}" ${p.id === act ? 'checked' : ''}> <span>Utilisé</span></label>
+            <div class="lp-name"><b>${esc(p.name)}</b><small>${esc(lpOutTxt(p))}</small></div>
             <span class="lp-dim">${esc(desc(p))}</span>
-            <button type="button" class="icon-btn lp-edit" data-id="${p.id}" title="Modifier">${icon('edit')}</button></div>`).join('');
+            <button type="button" class="icon-btn lp-edit" title="Modifier">${icon('edit')}</button>${l.length > 1 ? `<button type="button" class="icon-btn danger lp-del" title="Supprimer">${icon('x')}</button>` : ''}</div>`).join('');
         };
-        const vals = () => ({ name: form.pname.value.trim(), w: Math.round(parseFloat(form.pw.value) * 10) / 10, h: Math.round(parseFloat(form.ph.value) * 10) / 10, out: form.pout.value,
-          ...(['pc', 'bt'].includes(form.pout.value) ? { ox: Math.min(15, Math.max(-15, parseFloat(form.pox.value) || 0)), oy: Math.min(15, Math.max(-15, parseFloat(form.poy.value) || 0)) } : {}),
-          ...(form.pout.value === 'pc' ? { printer: form.pprinter.value, lang: form.plang.value, gap: Math.min(20, Math.max(0, parseFloat(form.pgap.value) || 0)) } : {}) });
+        const vals = () => {
+          const o = out(), d = form.pdev.value;
+          return { name: form.pname.value.trim(), w: Math.round(parseFloat(form.pw.value) * 10) / 10, h: Math.round(parseFloat(form.ph.value) * 10) / 10, out: o,
+            ...(['pc', 'bt'].includes(o) ? { ox: Math.min(15, Math.max(-15, parseFloat(form.pox.value) || 0)), oy: Math.min(15, Math.max(-15, parseFloat(form.poy.value) || 0)) } : {}),
+            ...(o === 'pc' ? { printer: d.slice(3), lang: form.plang.value, gap: Math.min(20, Math.max(0, parseFloat(form.pgap.value) || 0)) } : {}) };
+        };
         const show = () => {
-          const o = form.pout.value;
-          dlg.querySelectorAll('.lp-bt').forEach((x) => (x.hidden = o !== 'bt'));
-          dlg.querySelectorAll('.lp-sys').forEach((x) => (x.hidden = o === 'bt' || o === 'pc'));
+          const o = out();
+          dlg.querySelectorAll('.lp-sys').forEach((x) => (x.hidden = o !== 'system'));
           dlg.querySelectorAll('.lp-pc').forEach((x) => (x.hidden = o !== 'pc'));
           q('.lp-off').hidden = !['pc', 'bt'].includes(o);
-          if (o === 'pc' && !printers) refresh();
-          q('.lp-wh').hidden = o === 'a4';
-          preview();
+          dlg.querySelectorAll('.lp-whf').forEach((x) => (x.hidden = o === 'a4'));
+          devState(); preview();
         };
         const preview = () => {
           const v = vals(), box = q('#lpPrev'), t = q('#lpPrevTxt');
@@ -219,10 +235,9 @@ function makeRecoverSpace(K) {
           q('#lpEdTitle').textContent = p ? `Modifier « ${p.name} »` : 'Nouveau profil';
           form.pname.value = p ? p.name : '';
           form.pw.value = p ? p.w : 50; form.ph.value = p ? p.h : 30;
-          form.pout.value = p ? p.out : (['bt', 'pc'].includes(LabelPrinter.profile().out) ? LabelPrinter.profile().out : 'system');
-          wantPrinter = p?.printer || ''; form.plang.value = p?.lang || 'tspl'; form.pgap.value = p?.gap ?? 2; form.pox.value = p?.ox ?? 0; form.poy.value = p?.oy ?? 0;
-          if (printers) fillPrinters(); else gapShow();
-          q('#lpDel').hidden = !p || list().length < 2;
+          want = p ? devOf(p) : (printers || []).find((x) => LabelPrinter.guessLang(x.name) === 'tspl') ? `pc:${printers.find((x) => LabelPrinter.guessLang(x.name) === 'tspl').name}` : 'sys';
+          form.plang.value = p?.lang || (want.startsWith('pc:') ? LabelPrinter.guessLang(want.slice(3)) : 'tspl'); form.pgap.value = p?.gap ?? 2; form.pox.value = p?.ox ?? 0; form.poy.value = p?.oy ?? 0;
+          fillDev(); gapShow();
           renderList(); show();
           if (!p) form.pname.focus();
         };
@@ -231,62 +246,59 @@ function makeRecoverSpace(K) {
           if (!v.name) { if (!quiet) { toast('Donnez un nom au profil', 'warn'); form.pname.focus(); } return false; }
           if (v.out !== 'a4' && !(v.w >= 10 && v.w <= 300 && v.h >= 10 && v.h <= 300)) { if (!quiet) toast('Largeur et hauteur : entre 10 et 300 mm', 'warn'); return false; }
           if (v.out === 'a4') { v.w = 210; v.h = 297; }
-          if (v.out === 'pc' && !v.printer) { if (!quiet) toast('Choisissez l\'imprimante Windows (lancez le relais si la liste est vide)', 'warn'); return false; }
+          if (v.out === 'pc' && !v.printer) { if (!quiet) toast('Choisissez l\'imprimante', 'warn'); return false; }
           const l = list().map((x) => ({ ...x }));
           const i = l.findIndex((x) => x.id === editId);
-          if (i >= 0) l[i] = { ...l[i], ...v };
+          if (i >= 0) { l[i] = { ...l[i], ...v }; if (v.out !== 'pc') delete l[i].printer; }
           else { editId = `p${Date.now().toString(36)}`; l.push({ id: editId, ...v }); }
           put(l, i >= 0 ? null : editId);
           return true;
         };
         q('#lpList').addEventListener('change', (e) => { if (e.target.name === 'lpActive') { put(list(), e.target.value); load(e.target.value); toast(`Profil utilisé : ${LabelPrinter.profile().name}`); } });
-        q('#lpList').addEventListener('click', (e) => { const b = e.target.closest('.lp-edit'); if (b) load(b.dataset.id); });
+        q('#lpList').addEventListener('click', (e) => {
+          const id = e.target.closest('.lp-item')?.dataset.id; if (!id) return;
+          if (e.target.closest('.lp-edit')) return load(id);
+          if (e.target.closest('.lp-del')) {
+            const p = list().find((x) => x.id === id);
+            if (!p || list().length < 2 || !confirm(`Supprimer le profil « ${p.name} » ?`)) return;
+            const l = list().filter((x) => x.id !== id);
+            put(l, LabelPrinter.profile().id === id ? l[0].id : null);
+            load(editId === id ? LabelPrinter.profile().id : editId); toast('Profil supprimé');
+          }
+        });
         q('#lpSwap').addEventListener('click', () => { const w = form.pw.value; form.pw.value = form.ph.value; form.ph.value = w; preview(); });
         q('#lpNew').addEventListener('click', () => load(null));
-        q('#lpDel').addEventListener('click', () => {
-          const p = list().find((x) => x.id === editId);
-          if (!p || list().length < 2 || !confirm(`Supprimer le profil « ${p.name} » ?`)) return;
-          const l = list().filter((x) => x.id !== editId);
-          put(l, LabelPrinter.profile().id === editId ? l[0].id : null);
-          load(LabelPrinter.profile().id); toast('Profil supprimé');
-        });
-        q('#lpSave').addEventListener('click', () => { if (saveProfile()) { load(editId); toast('Profil enregistré'); } });
+        form.onsubmit = (e) => { e.preventDefault(); if (saveProfile()) { load(editId); toast('Profil enregistré'); } };
         ['pw', 'ph', 'pox', 'poy'].forEach((n) => form[n].addEventListener('input', preview));
-        form.pout.addEventListener('change', show);
-        form.pprinter.addEventListener('change', () => { wantPrinter = form.pprinter.value; form.plang.value = LabelPrinter.guessLang(wantPrinter); gapShow(); });
+        form.pdev.addEventListener('change', () => {
+          want = form.pdev.value;
+          if (want.startsWith('pc:')) { form.plang.value = LabelPrinter.guessLang(want.slice(3)); gapShow(); if (!form.pname.value.trim()) form.pname.value = want.slice(3).replace(/\s*\(.*\)\s*$/, '').slice(0, 40); }
+          show();
+        });
         form.plang.addEventListener('change', gapShow);
-        q('#lpRefresh').addEventListener('click', refresh);
-        q('#lpConnect')?.addEventListener('click', async () => {
+        q('#lpDevSt').addEventListener('click', async (e) => {
+          if (e.target.closest('#lpRefresh')) return refresh();
+          if (!e.target.closest('#lpConnect')) return;
           const stEl = q('#lpState');
           try { stEl.textContent = 'Recherche…'; const name = await LabelPrinter.btConnect(true); stEl.innerHTML = `Connectée : <b>${esc(name)}</b>`; toast(`Imprimante connectée : ${name}`); }
           catch (err) {
             const m = String(err?.message || err);
-            const msg = err?.name === 'NotFoundError' ? (/adapter|globally disabled|not available/i.test(m) ? 'Bluetooth éteint ou absent sur cet appareil' : 'Aucune imprimante Bluetooth choisie (une imprimante USB n\'apparaît pas ici)')
+            const msg = err?.name === 'NotFoundError' ? (/adapter|globally disabled|not available/i.test(m) ? 'Bluetooth éteint ou absent sur cet appareil' : 'Aucune imprimante Bluetooth choisie (une imprimante USB est dans la liste « Imprimante » avec ⚡)')
               : err?.name === 'NotAllowedError' || err?.name === 'SecurityError' ? 'Accès au Bluetooth refusé par le navigateur'
               : /adapter|not available/i.test(m) ? 'Bluetooth éteint ou absent sur cet appareil' : `Échec : ${m}`;
             stEl.textContent = msg; toast(msg, 'warn');
           }
         });
-        q('#lpToPc').addEventListener('click', () => {
-          form.pout.value = 'pc'; show();
-          if (!form.pname.value.trim() || /bluetooth|ticket \d+ mm/i.test(form.pname.value)) form.pname.value = 'Imprimante USB';
-          toast('Choisissez l\'imprimante dans la liste, puis « Enregistrer le profil »');
-        });
         q('#lpCopy')?.addEventListener('click', async () => { try { await navigator.clipboard.writeText(kiosk); toast('Raccourci copié'); } catch { toast('Copie impossible : sélectionnez le texte', 'warn'); } });
         const keepGen = () => LabelPrinter.setCfg({ copies: Math.min(5, Math.max(1, parseInt(form.copies.value, 10) || 1)), auto: form.auto.checked });
+        form.copies.addEventListener('change', keepGen); form.auto.addEventListener('change', keepGen);
         q('#lpTest').addEventListener('click', () => {
           if (!saveProfile()) return;
           if (LabelPrinter.profile().id !== editId) put(list(), editId);
           keepGen(); load(editId); printLabels([sample], { test: true });
         });
-        form._lpSave = () => saveProfile();
         load(o.new ? null : editId);
-      },
-      onSubmit(f, form) {
-        if (!form._lpSave()) return false;
-        LabelPrinter.setCfg({ copies: Math.min(5, Math.max(1, parseInt(f.copies, 10) || 1)), auto: f.auto === 'on' });
-        toast(`Imprimante : ${LabelPrinter.profile().name} (sur cet appareil)`);
-        if (/^#\/settings/.test(location.hash)) setTimeout(render, 50);
+        refresh();
       },
     });
   }
@@ -584,7 +596,7 @@ function makeRecoverSpace(K) {
         <button class="btn" data-action="${K.key}ReportCsv" data-id="${id}">${icon('download')} Excel (CSV)</button>
         ${REFS ? `<button class="btn" data-action="${K.key}ReportPrintRc" data-id="${id}" title="Le relevé, puis chaque justificatif sur sa page">${icon('clip')} Imprimer avec justificatifs</button>
         <button class="btn" data-action="${K.key}ReportLabels" data-id="${id}" title="Étiquettes à coller sur les tickets / factures">${icon('qr')} Étiquettes QR</button>
-        <button class="btn" data-action="${K.key}Printer" title="Régler l'imprimante d'étiquettes">${icon('settings')} Imprimante</button>` : ''}
+        ${printerPick(`${K.key}Printer`)}` : ''}
         ${r.status === 'draft' ? `<button class="btn primary" data-action="${K.key}ReportStatus" data-id="${id}" data-s="sent">${icon('check')} Marquer envoyé</button>` : ''}
         ${r.status === 'sent' && st !== 'paid' ? `<button class="btn primary" data-action="${K.key}ReportStatus" data-id="${id}" data-s="verified">${icon('check')} Marquer vérifié</button>` : ''}
         ${st !== 'paid' ? `<button class="btn ok" data-action="${K.key}Pay" data-id="${id}">${icon('in')} Remboursement reçu</button>` : ''}
