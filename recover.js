@@ -67,14 +67,82 @@ function makeRecoverSpace(K) {
   const refTag = (e) => (REFS && e.ref ? `<span class="exp-ref">${esc(e.ref)}</span>` : '');
   const rcCount = (e) => (e.receipts || []).length;
   const rcTag = (e) => (rcCount(e) ? `<span class="rc-tag" title="${rcCount(e)} justificatif(s)">${icon('clip')}${rcCount(e) > 1 ? rcCount(e) : ''}</span>` : '');
-  function labelHtml(e) {
-    return `<div class="qr-label" style="--u:${unitColorOf(e)}">${qrSvg(refUrl(e), 116)}<div class="ql-txt"><div class="ql-farm">${esc(unitName(e))}</div><div class="ql-ref">${esc(e.ref || '')}</div><div class="ql-line">${fmtDate(e.date)} · <b>${esc(moneyTxt(e.amount))}</b></div><div class="ql-cat">${esc(fcPath(e.catId))}</div>${e.supplier ? `<div class="ql-cat">${esc(e.supplier)}</div>` : ''}</div></div>`;
+  function labelHtml(d) {
+    return `<div class="qr-label" style="--u:${d.color}">${qrSvg(d.url, 116)}<div class="ql-txt"><div class="ql-farm">${esc(d.farm)}</div><div class="ql-ref">${esc(d.ref)}</div><div class="ql-line">${esc(d.line)}</div><div class="ql-cat">${esc(d.cat)}</div>${d.sup ? `<div class="ql-cat">${esc(d.sup)}</div>` : ''}</div></div>`;
   }
-  function printLabels(list) {
+  const labelData = (e) => ({ url: refUrl(e), ref: e.ref || '', farm: unitName(e), line: `${fmtDate(e.date)} · ${moneyTxt(e.amount)}`, cat: fcPath(e.catId), sup: e.supplier || '', color: unitColorOf(e) });
+  // Une étiquette par page, au format exact de l'imprimante (tailles en mm)
+  function labelOneHtml(d, [w, h]) {
+    const q = h - 4, f = (k) => `${(h * k).toFixed(2)}mm`;
+    return `<div class="qr-one" style="--u:${d.color};width:${w}mm;height:${h}mm">${qrSvg(d.url, 100).replace('width="100" height="100"', `style="width:${q}mm;height:${q}mm"`)}<div class="ql-txt"><div class="ql-farm" style="font-size:${f(0.1)}">${esc(d.farm)}</div><div class="ql-ref" style="font-size:${f(0.16)}">${esc(d.ref)}</div><div style="font-size:${f(0.09)}">${esc(d.line)}</div><div class="ql-cat" style="font-size:${f(0.08)}">${esc(d.cat)}</div>${d.sup ? `<div class="ql-cat" style="font-size:${f(0.08)}">${esc(d.sup)}</div>` : ''}</div></div>`;
+  }
+  let lpBusy = false;
+  async function printLabels(list, { test = false } = {}) {
     if (!list.length) return toast('Aucune dépense', 'warn');
-    if (ensureRefs()) save();
-    $('#print').innerHTML = `<div class="p-page qr-sheet">${list.map(labelHtml).join('')}</div>`;
-    closeModal(); setTimeout(() => window.print(), 80);
+    if (!test && ensureRefs()) save();
+    const c = LabelPrinter.cfg(), copies = Math.min(5, Math.max(1, parseInt(c.copies, 10) || 1));
+    const data = list.map((e) => (test ? e : labelData(e)));
+    if (c.type === 'bt') {
+      if (lpBusy) return toast('Impression en cours…', 'warn');
+      lpBusy = true;
+      try {
+        if (!LabelPrinter.isConnected()) toast('Connexion à l\'imprimante…');
+        let n = 0;
+        for (const d of data) for (let k = 0; k < copies; k++) { await LabelPrinter.btPrint(d); n++; }
+        toast(`${n} étiquette(s) envoyée(s) à ${LabelPrinter.cfg().btName || 'l\'imprimante'}`);
+      } catch (err) {
+        if (err?.name === 'NotFoundError') toast('Aucune imprimante choisie', 'warn');
+        else toast(`Impression impossible : ${err?.message || err}`, 'bad');
+      } finally { lpBusy = false; }
+      return;
+    }
+    const sz = LabelPrinter.size(c);
+    const many = data.flatMap((d) => Array(copies).fill(d));
+    $('#print').innerHTML = sz ? `<div class="qr-roll">${many.map((d) => labelOneHtml(d, sz)).join('')}</div>` : `<div class="p-page qr-sheet">${many.map((d) => labelHtml(d)).join('')}</div>`;
+    let st = document.getElementById('lp-page');
+    if (sz) { if (!st) { st = document.createElement('style'); st.id = 'lp-page'; document.head.append(st); } st.textContent = `@page { size: ${sz[0]}mm ${sz[1]}mm; margin: 0; }`; } else st?.remove();
+    setTimeout(() => window.print(), 60);
+  }
+  window.addEventListener('afterprint', () => document.getElementById('lp-page')?.remove());
+  function printerForm() {
+    const c = LabelPrinter.cfg(), bt = !!navigator.bluetooth;
+    const kiosk = `"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" --kiosk-printing --app=${location.origin}${location.pathname}`;
+    const sample = { url: `${location.origin}${location.pathname}#/${K.key}-ref/TEST`, ref: `${unitPrefix(curUnit())}-${today().slice(0, 4)}-0000`, farm: farmName(), line: `${fmtDate(today())} · ${moneyTxt(1234.5)}`, cat: 'Étiquette de test', sup: '', color: unitColor(curUnit()) };
+    openModal({
+      title: 'Imprimante d\'étiquettes QR',
+      body: `<div class="form-grid">
+        ${field('Imprimante', sel('type', [['system', 'Imprimante de l\'ordinateur / du téléphone'], ['bt', 'Imprimante thermique Bluetooth (impression directe)']], c.type), 'full')}
+        <div class="full lp-sys">${field('Format des étiquettes', sel('size', LabelPrinter.SIZE_LABELS, c.size))}</div>
+        <div class="full lp-bt">${field('Largeur du papier', sel('dots', [['384', '58 mm (384 points)'], ['576', '80 mm (576 points)']], String(c.dots)))}
+          <div class="lp-status"><span id="lpState">${LabelPrinter.isConnected() ? `Connectée : <b>${esc(c.btName)}</b>` : c.btName ? `Dernière imprimante : <b>${esc(c.btName)}</b> (se reconnecte à l'impression)` : 'Aucune imprimante connectée'}</span>
+          <button type="button" class="btn sm" id="lpConnect" ${bt ? '' : 'disabled'}>${icon('swap')} Connecter une imprimante</button></div>
+          ${bt ? '' : '<p class="banner warn"><span>Le Bluetooth web n\'est pas disponible dans ce navigateur. Utilisez Chrome ou Edge (Android ou PC).</span></p>'}</div>
+        ${field('Copies par étiquette', numInp('copies', c.copies, 'min="1" max="5" step="1"'))}
+        <label class="check full"><input type="checkbox" name="auto" ${c.auto ? 'checked' : ''}> Imprimer l'étiquette automatiquement à l'enregistrement d'une nouvelle dépense</label>
+      </div>
+      <div class="lp-sys lp-help"><b>Impression sans fenêtre sur PC :</b> la fenêtre d'impression du navigateur ne peut pas être supprimée par un site. Pour imprimer directement sur l'imprimante par défaut de Windows, ouvrez l'application avec ce raccourci (Chrome fermé avant) :
+        <code id="lpKiosk">${esc(kiosk)}</code><button type="button" class="btn sm" id="lpCopy">${icon('archive')} Copier</button>
+        <span class="hint">Mettez l'imprimante d'étiquettes comme imprimante par défaut de Windows. Pour Edge, remplacez le chemin par celui de msedge.exe.</span></div>
+      <div class="lp-bt lp-help"><b>Bluetooth :</b> imprimantes thermiques ESC/POS (58 / 80 mm) en Bluetooth basse consommation. Choisissez-la une fois avec « Connecter » ; ensuite le bouton Étiquette imprime directement, sans fenêtre.</div>`,
+      submitLabel: 'Enregistrer',
+      footExtra: `<button type="button" class="btn" id="lpTest">${icon('print')} Imprimer un test</button>`,
+      onMount(form) {
+        const show = () => { const b = form.type.value === 'bt'; form.closest('dialog').querySelectorAll('.lp-bt').forEach((x) => (x.hidden = !b)); form.closest('dialog').querySelectorAll('.lp-sys').forEach((x) => (x.hidden = b)); };
+        const keep = () => LabelPrinter.setCfg({ type: form.type.value, size: form.size.value, dots: +form.dots.value || 384, copies: Math.min(5, Math.max(1, parseInt(form.copies.value, 10) || 1)), auto: form.auto.checked });
+        form.type.addEventListener('change', show); show();
+        form.querySelector('#lpConnect')?.addEventListener('click', async () => {
+          const stEl = form.querySelector('#lpState');
+          try { stEl.textContent = 'Recherche…'; const name = await LabelPrinter.btConnect(true); stEl.innerHTML = `Connectée : <b>${esc(name)}</b>`; toast(`Imprimante connectée : ${name}`); }
+          catch (err) { stEl.textContent = err?.name === 'NotFoundError' ? 'Aucune imprimante choisie' : `Échec : ${err?.message || err}`; }
+        });
+        form.querySelector('#lpCopy')?.addEventListener('click', async () => { try { await navigator.clipboard.writeText(kiosk); toast('Raccourci copié'); } catch { toast('Copie impossible : sélectionnez le texte', 'warn'); } });
+        form.closest('dialog').querySelector('#lpTest')?.addEventListener('click', () => { keep(); printLabels([sample], { test: true }); });
+      },
+      onSubmit(f) {
+        LabelPrinter.setCfg({ type: f.type, size: f.size, dots: +f.dots || 384, copies: Math.min(5, Math.max(1, parseInt(f.copies, 10) || 1)), auto: f.auto === 'on' });
+        toast('Imprimante enregistrée (sur cet appareil)');
+      },
+    });
   }
   // Justificatifs : fichiers dans IndexedDB (sur l'appareil), la liste {id, name, type, size} dans la dépense
   async function rcAdd(files, list) {
@@ -252,7 +320,7 @@ function makeRecoverSpace(K) {
         ${td('Description', `${rcTag(e)}${e.supplier ? `<b>${esc(e.supplier)}</b> ` : ''}${artTag(e)}${esc(e.note || '')}${e.walletId ? ` <span class="muted small">· ${esc(walletName(e.walletId))}</span>` : ''}` || '—')}
         ${showRep ? td('Statut', `<span class="badge ${cls}">${esc(lbl)}</span>`) : ''}
         ${td('Montant', `<b>${money(e.amount)}</b>`, 'num')}
-        ${td('', btnI(`${K.key}Exp`, 'edit', 'Modifier', `data-id="${e.id}"`) + btnI(`${K.key}ExpDel`, 'trash', 'Supprimer', `data-id="${e.id}"`, 'danger'), 'td-actions')}</tr>`;
+        ${td('', (REFS && e.ref ? btnI(`${K.key}ExpLabel`, 'qr', "Imprimer l'étiquette QR", `data-id="${e.id}"`) : '') + btnI(`${K.key}Exp`, 'edit', 'Modifier', `data-id="${e.id}"`) + btnI(`${K.key}ExpDel`, 'trash', 'Supprimer', `data-id="${e.id}"`, 'danger'), 'td-actions')}</tr>`;
     });
   }
   function catBars(list) {
@@ -369,7 +437,8 @@ function makeRecoverSpace(K) {
         <button class="btn" data-action="${K.key}ReportShare" data-id="${id}">${icon('share')} Envoyer</button>
         <button class="btn" data-action="${K.key}ReportCsv" data-id="${id}">${icon('download')} Excel (CSV)</button>
         ${REFS ? `<button class="btn" data-action="${K.key}ReportPrintRc" data-id="${id}" title="Le relevé, puis chaque justificatif sur sa page">${icon('clip')} Imprimer avec justificatifs</button>
-        <button class="btn" data-action="${K.key}ReportLabels" data-id="${id}" title="Étiquettes à coller sur les tickets / factures">${icon('qr')} Étiquettes QR</button>` : ''}
+        <button class="btn" data-action="${K.key}ReportLabels" data-id="${id}" title="Étiquettes à coller sur les tickets / factures">${icon('qr')} Étiquettes QR</button>
+        <button class="btn" data-action="${K.key}Printer" title="Régler l'imprimante d'étiquettes">${icon('settings')} Imprimante</button>` : ''}
         ${r.status === 'draft' ? `<button class="btn primary" data-action="${K.key}ReportStatus" data-id="${id}" data-s="sent">${icon('check')} Marquer envoyé</button>` : ''}
         ${r.status === 'sent' && st !== 'paid' ? `<button class="btn primary" data-action="${K.key}ReportStatus" data-id="${id}" data-s="verified">${icon('check')} Marquer vérifié</button>` : ''}
         ${st !== 'paid' ? `<button class="btn ok" data-action="${K.key}Pay" data-id="${id}">${icon('in')} Remboursement reçu</button>` : ''}
@@ -504,7 +573,7 @@ function makeRecoverSpace(K) {
     const rcList = REFS ? [...(e?.receipts || [])] : [], rcStart = new Set(rcList.map((m) => m.id));
     let rcSaved = false;
     const refBlock = !REFS ? '' : e?.ref
-      ? `<div class="exp-refbox" style="--u:${unitColorOf(e)}"><div class="qr-mini" data-action="${K.key}ExpLabel" data-id="${e.id}" title="Imprimer l'étiquette">${qrSvg(refUrl(e), 84)}</div><div><div class="muted small">N° de la dépense</div><div class="exp-refbig">${esc(e.ref)}</div><button type="button" class="btn sm" data-action="${K.key}ExpLabel" data-id="${e.id}">${icon('print')} Étiquette QR</button></div></div>`
+      ? `<div class="exp-refbox" style="--u:${unitColorOf(e)}"><div class="qr-mini" data-action="${K.key}ExpLabel" data-id="${e.id}" title="Imprimer l'étiquette">${qrSvg(refUrl(e), 84)}</div><div><div class="muted small">N° de la dépense</div><div class="exp-refbig">${esc(e.ref)}</div><div class="actions-row"><button type="button" class="btn sm primary" data-action="${K.key}ExpLabel" data-id="${e.id}">${icon('print')} Imprimer l'étiquette</button><button type="button" class="btn sm" data-action="${K.key}Printer" title="Régler l'imprimante d'étiquettes">${icon('settings')}</button></div></div></div>`
       : `<p class="hint">Un numéro (ex. ${esc(unitPrefix(curUnit()))}-${today().slice(0, 4)}-0001) et un QR code seront attribués à l'enregistrement.</p>`;
     const rcBlock = !REFS ? '' : `<div class="rc-field"><div class="rc-title">${icon('clip')} Justificatifs <span class="muted small">(ticket, facture, photo, PDF)</span></div><div class="rc-list" id="rcList"></div>
       ${locked ? '' : `<div class="actions-row"><label class="btn sm">${icon('camera')} Prendre une photo<input type="file" accept="image/*" capture="environment" hidden data-rc></label><label class="btn sm">${icon('clip')} Joindre un fichier<input type="file" accept="image/*,application/pdf" multiple hidden data-rc></label></div><span class="hint">Les justificatifs restent sur cet appareil (photos réduites automatiquement).</span>`}</div>`;
@@ -575,6 +644,7 @@ function makeRecoverSpace(K) {
         syncFarmExpTx(x);
         ui[`${K.key}_lastCat`] = f.catId; ui[`${K.key}_lastWallet`] = f.walletId || '';
         commit(); toast(e ? 'Dépense modifiée' : `Dépense enregistrée : ${moneyTxt(amount)}${x.ref ? ` — N° ${x.ref}` : ''}`);
+        if (REFS && !e && LabelPrinter.cfg().auto) setTimeout(() => printLabels([x]), 250);
       },
     });
   }
@@ -759,6 +829,7 @@ function makeRecoverSpace(K) {
     [`${K.key}Exp`]: (d) => farmExpForm(d.id),
     [`${K.key}ExpDel`]: (d) => farmExpDelete(d.id),
     [`${K.key}ExpLabel`]: (d) => { const e = byId(db[K.exps], d.id); if (e) printLabels([e]); },
+    [`${K.key}Printer`]: () => printerForm(),
     [`${K.key}ReportLabels`]: (d) => { const r = byId(db[K.reps], d.id); if (r) printLabels(repExpenses(r).filter(fCounted)); },
     [`${K.key}ReportPrintRc`]: async (d) => {
       const r = byId(db[K.reps], d.id); if (!r) return;
@@ -1135,7 +1206,7 @@ function makeRecoverSpace(K) {
             <button class="btn sm" data-action="${K.key}UnitEdit" data-id="${u.id}">${icon('edit')} Modifier</button>
           </div></div>`).join('')}</div>
         <p class="hint">Chaque ferme a sa propre comptabilité : ses dépenses, ses relevés, son caissier et ses remboursements. Les catégories de dépenses sont communes à toutes les fermes.</p>`;
-      return { title: 'Fermes', html, actions: `<button class="btn primary" data-action="${K.key}UnitEdit">${icon('plus')}<span class="lbl">Ferme</span></button>` };
+      return { title: 'Fermes', html, actions: `${REFS ? `<button class="btn" data-action="${K.key}Printer" title="Imprimante d'étiquettes QR">${icon('qr')}<span class="lbl">Imprimante QR</span></button>` : ''}<button class="btn primary" data-action="${K.key}UnitEdit">${icon('plus')}<span class="lbl">Ferme</span></button>` };
     }
     function unitForm(id) {
       const u = id ? unitById(id) : null;

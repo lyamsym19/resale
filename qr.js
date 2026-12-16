@@ -179,3 +179,80 @@ async function compressImage(file, max = 1600, quality = 0.72) {
     return blob && blob.size < file.size ? blob : file;
   } catch { return file; } finally { URL.revokeObjectURL(url); }
 }
+
+/* ------------------- Imprimante d'étiquettes ------------------- */
+// Réglage propre à chaque appareil : type 'system' (fenêtre d'impression, format exact) ou 'bt' (thermique Bluetooth ESC/POS, impression directe)
+const LabelPrinter = (() => {
+  const PREF = 'resale-label-printer';
+  const SIZES = { a4: null, '50x30': [50, 30], '40x30': [40, 30], '60x40': [60, 40], '62x29': [62, 29], '100x50': [100, 50], '58roll': [58, 34], '80roll': [80, 45] };
+  const SIZE_LABELS = [['a4', 'Feuille A4 (planche de 24 étiquettes)'], ['50x30', 'Étiquette 50 × 30 mm'], ['40x30', 'Étiquette 40 × 30 mm'], ['60x40', 'Étiquette 60 × 40 mm'], ['62x29', 'Étiquette 62 × 29 mm (Brother)'], ['100x50', 'Étiquette 100 × 50 mm'], ['58roll', 'Rouleau ticket 58 mm'], ['80roll', 'Rouleau ticket 80 mm']];
+  const BT_SVCS = ['000018f0-0000-1000-8000-00805f9b34fb', 'e7810a71-73ae-499d-8c15-faa9aef0c3f2', '0000ffe0-0000-1000-8000-00805f9b34fb', '0000ff00-0000-1000-8000-00805f9b34fb', '49535343-fe7d-4ae5-8fa9-9fafd205e455', '0000fee7-0000-1000-8000-00805f9b34fb', '0000ae30-0000-1000-8000-00805f9b34fb', '0000af30-0000-1000-8000-00805f9b34fb'];
+  const DEF = { type: 'system', size: 'a4', dots: 384, copies: 1, auto: false, btId: '', btName: '' };
+  const cfg = () => { try { return { ...DEF, ...JSON.parse(localStorage.getItem(PREF) || '{}') }; } catch { return { ...DEF }; } };
+  const setCfg = (c) => localStorage.setItem(PREF, JSON.stringify({ ...cfg(), ...c }));
+
+  // Étiquette dessinée (pour l'imprimante thermique) : QR à gauche, texte à droite
+  function canvas(d, W = 384) {
+    const H = Math.round(W * 0.5), c = document.createElement('canvas'); c.width = W; c.height = H;
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.fillStyle = '#000';
+    const pad = Math.round(W * 0.025);
+    let m = qrMatrix(d.url), sc = Math.floor((H - 2 * pad) / m.length);
+    if (sc < 3) { m = qrMatrix(d.ref); sc = Math.floor((H - 2 * pad) / m.length); }
+    const qs = m.length * sc, qy = Math.round((H - qs) / 2);
+    m.forEach((row, y) => row.forEach((on, x) => { if (on) g.fillRect(pad + x * sc, qy + y * sc, sc, sc); }));
+    const tx = pad * 2 + qs, maxW = W - tx - pad;
+    const fit = (txt, font, size, min = 10) => { let s = size; g.font = `${font} ${s}px sans-serif`; while (s > min && g.measureText(txt).width > maxW) { s--; g.font = `${font} ${s}px sans-serif`; } let t = txt; while (t.length > 1 && g.measureText(t).width > maxW) t = `${t.slice(0, -2)}…`; return [t, s]; };
+    const lines = [[d.farm, '700', H * 0.11], [d.ref, '800', H * 0.18], [d.line, '600', H * 0.1], [d.cat, '400', H * 0.085], ...(d.sup ? [[d.sup, '400', H * 0.085]] : [])];
+    let y = Math.round(H * 0.08);
+    g.textBaseline = 'top';
+    for (const [t, w, s] of lines) { const [tt, fs] = fit(String(t || ''), w, Math.round(s)); g.fillText(tt, tx, y); y += Math.round(fs * 1.25); }
+    return c;
+  }
+  // Image → commandes ESC/POS (raster GS v 0, par bandes de 24 lignes)
+  function escpos(cv, feed = 3) {
+    const w = cv.width, h = cv.height, bw = Math.ceil(w / 8), px = cv.getContext('2d').getImageData(0, 0, w, h).data;
+    const out = [0x1b, 0x40, 0x1b, 0x61, 0x01];
+    for (let y0 = 0; y0 < h; y0 += 24) {
+      const bh = Math.min(24, h - y0);
+      out.push(0x1d, 0x76, 0x30, 0x00, bw & 255, bw >> 8, bh & 255, bh >> 8);
+      for (let y = y0; y < y0 + bh; y++) for (let bx = 0; bx < bw; bx++) {
+        let b = 0;
+        for (let k = 0; k < 8; k++) { const x = bx * 8 + k; if (x < w) { const i = (y * w + x) * 4; if (px[i] * 0.3 + px[i + 1] * 0.59 + px[i + 2] * 0.11 < 140) b |= 0x80 >> k; } }
+        out.push(b);
+      }
+    }
+    out.push(0x1b, 0x64, feed);
+    return new Uint8Array(out);
+  }
+
+  let bt = { dev: null, ch: null };
+  async function btConnect(pick = true) {
+    if (!navigator.bluetooth) throw new Error('le Bluetooth web n\'est pas disponible ici (utilisez Chrome ou Edge, sur Android ou PC)');
+    let dev = bt.dev;
+    if (!dev && navigator.bluetooth.getDevices) { try { dev = (await navigator.bluetooth.getDevices()).find((x) => x.id === cfg().btId) || null; } catch {} }
+    if (!dev) { if (!pick) throw new Error('aucune imprimante connectée'); dev = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: BT_SVCS }); }
+    const gatt = dev.gatt.connected ? dev.gatt : await dev.gatt.connect();
+    let ch = null;
+    for (const s of await gatt.getPrimaryServices()) {
+      for (const c of await s.getCharacteristics()) if (c.properties.writeWithoutResponse || c.properties.write) { ch = c; break; }
+      if (ch) break;
+    }
+    if (!ch) throw new Error('imprimante non reconnue (pas de sortie d\'impression ESC/POS)');
+    if (bt.dev !== dev) dev.addEventListener('gattserverdisconnected', () => { bt.ch = null; });
+    bt = { dev, ch };
+    setCfg({ btId: dev.id, btName: dev.name || 'Imprimante Bluetooth' });
+    return dev.name || 'Imprimante Bluetooth';
+  }
+  async function btSend(bytes) {
+    if (!bt.ch || !bt.dev?.gatt.connected) await btConnect(true);
+    const c = bt.ch, nr = c.properties.writeWithoutResponse;
+    for (let i = 0; i < bytes.length; i += 100) {
+      const part = bytes.slice(i, i + 100);
+      if (nr) { await c.writeValueWithoutResponse(part); await new Promise((r) => setTimeout(r, 10)); } else await c.writeValue(part);
+    }
+  }
+  const btPrint = (d) => btSend(escpos(canvas(d, cfg().dots)));
+  const isConnected = () => !!(bt.ch && bt.dev?.gatt.connected);
+  const size = (c = cfg()) => SIZES[c.size] || null;
+  return { cfg, setCfg, SIZE_LABELS, size, canvas, escpos, btConnect, btPrint, isConnected };
+})();
