@@ -13,23 +13,35 @@ function savePrefs() { try { localStorage.setItem(PREFS_KEY, JSON.stringify(pref
 const ACCENTS = [['teal', 'Turquoise', '#0f766e'], ['blue', 'Bleu', '#1d4ed8'], ['indigo', 'Indigo', '#4f46e5'], ['violet', 'Violet', '#7c3aed'],
   ['rose', 'Rose', '#e11d48'], ['orange', 'Orange', '#c2410c'], ['green', 'Vert', '#15803d'], ['slate', 'Ardoise', '#334155']];
 const THEMES = [['auto', 'Automatique', 'auto'], ['light', 'Clair', 'sun'], ['dark', 'Sombre', 'moon']];
+// Thèmes « design » : toujours sombres, avec leur propre couleur. [id, nom, fond, carte, couleur, 2e couleur]
+const DESIGN_THEMES = [
+  ['forge', 'Graphite', '#1b2126', '#2c353d', '#ff7a1a', '#ffa149'],
+  ['neon', 'Néon', '#060a12', '#12202f', '#22d3ee', '#fb923c'],
+  ['plum', 'Prune', '#241f2c', '#3a3445', '#f2704e', '#a79fb3'],
+];
+const isDesignTheme = (t = prefs.theme) => DESIGN_THEMES.some((x) => x[0] === t);
 const darkMq = matchMedia('(prefers-color-scheme: dark)');
-const isDark = () => prefs.theme === 'dark' || ((prefs.theme || 'auto') === 'auto' && darkMq.matches);
+const isDark = () => prefs.theme === 'dark' || isDesignTheme() || ((prefs.theme || 'auto') === 'auto' && darkMq.matches);
 function applyTheme() {
   const r = document.documentElement;
   if (prefs.theme && prefs.theme !== 'auto') r.dataset.theme = prefs.theme; else delete r.dataset.theme;
-  if (prefs.accent && prefs.accent !== 'teal') r.dataset.accent = prefs.accent; else delete r.dataset.accent;
+  if (prefs.accent && prefs.accent !== 'teal' && !isDesignTheme()) r.dataset.accent = prefs.accent; else delete r.dataset.accent;
   // couleur de la barre d'état Android
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = getComputedStyle(r).getPropertyValue(isDark() ? '--surface' : '--primary').trim() || '#0f766e';
+  if (meta) meta.content = isDesignTheme() ? DESIGN_THEMES.find((x) => x[0] === prefs.theme)[2] : getComputedStyle(r).getPropertyValue(isDark() ? '--surface' : '--primary').trim() || '#0f766e';
 }
 darkMq.addEventListener?.('change', applyTheme);
 
 function appearanceCard() {
-  const th = prefs.theme || 'auto', ac = prefs.accent || 'teal';
+  const th = prefs.theme || 'auto', ac = prefs.accent || 'teal', design = isDesignTheme(th);
+  const tile = ([v, l, bg, card, c1, c2]) => `<button type="button" class="theme-tile ${th === v ? 'on' : ''}" data-action="setTheme" data-v="${v}" aria-pressed="${th === v}">
+      <span class="tt-prev" style="background:${bg}"><i style="background:${card}"></i><i style="background:linear-gradient(135deg,${c1},${c2})"></i><i style="background:${c1};height:8px;align-self:end"></i><i style="background:${card}"></i></span>
+      <span class="tt-name">${l}</span></button>`;
   return `<div class="card"><h3>Apparence</h3>
     <div class="set-row"><span>Thème</span><div class="seg">${THEMES.map(([v, l, ic]) => `<button type="button" class="${th === v ? 'on' : ''}" data-action="setTheme" data-v="${v}">${icon(ic)} ${l}</button>`).join('')}</div></div>
-    <div class="set-row"><span>Couleur</span><div class="swatches">${ACCENTS.map(([v, l, c]) => `<button type="button" class="${ac === v ? 'on' : ''}" style="background:${c}" data-action="setAccent" data-v="${v}" title="${l}" aria-label="${l}"></button>`).join('')}</div></div>
+    <div class="set-row theme-row"><span>Thèmes design</span><div class="theme-tiles">${DESIGN_THEMES.map(tile).join('')}</div></div>
+    ${design ? '<p class="hint">Ce thème a sa propre couleur. Choisissez Clair, Sombre ou Automatique pour changer de couleur.</p>'
+      : `<div class="set-row"><span>Couleur</span><div class="swatches">${ACCENTS.map(([v, l, c]) => `<button type="button" class="${ac === v ? 'on' : ''}" style="background:${c}" data-action="setAccent" data-v="${v}" title="${l}" aria-label="${l}"></button>`).join('')}</div></div>`}
     <p class="hint">« Automatique » suit le réglage clair / sombre du téléphone ou de l'ordinateur. Réglage propre à cet appareil.</p>
   </div>`;
 }

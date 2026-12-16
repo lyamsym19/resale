@@ -11,7 +11,7 @@
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon.svg">
   <link rel="stylesheet" href="styles.css">
-  <script>/* thème appliqué avant l'affichage (évite un flash) */try{var P=JSON.parse(localStorage.getItem('resale-prefs')||'{}');if(P.theme&&P.theme!=='auto')document.documentElement.dataset.theme=P.theme;if(P.accent)document.documentElement.dataset.accent=P.accent;if(P.lock||/"users":\[\{/.test(localStorage.getItem('resale-db-v1')||'')||/"mode":"(drive|server)"/.test(localStorage.getItem('resale-sync-v1')||''))document.documentElement.classList.add('will-lock')}catch(e){}</script>
+  <script>/* thème appliqué avant l'affichage (évite un flash) */try{var P=JSON.parse(localStorage.getItem('resale-prefs')||'{}');if(P.theme&&P.theme!=='auto')document.documentElement.dataset.theme=P.theme;if(P.accent&&!/^(forge|neon|plum)$/.test(P.theme))document.documentElement.dataset.accent=P.accent;if(P.lock||/"users":\[\{/.test(localStorage.getItem('resale-db-v1')||'')||/"mode":"(drive|server)"/.test(localStorage.getItem('resale-sync-v1')||''))document.documentElement.classList.add('will-lock')}catch(e){}</script>
 </head>
 <body>
   <div class="app">
@@ -43,6 +43,6 @@
   <script src="i18n-ar.js"></script><script src="i18n.js"></script>
   <script src="config.js"></script>
   <script src="app.js"></script><script src="import.js"></script><script src="extras.js"></script><script src="returns.js"></script><script src="bulk.js"></script><script src="sections.js"></script>
-  <script src="qr.js"></script><script src="recover.js"></script><script src="accounts.js"></script><script src="export.js"></script>
+  <script src="qr.js"></script><script src="recover.js"></script><script src="accounts.js"></script><script src="export.js"></script><script src="expio.js"></script>
 </body>
 </html>

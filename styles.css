@@ -848,3 +848,62 @@ a.art-show{grid-column:1/-1}
 [dir=rtl] input[type=number], [dir=rtl] input[type=tel], [dir=rtl] input[type=email], [dir=rtl] input[type=url], [dir=rtl] code, [dir=rtl] .exp-ref { direction: ltr; }
 [dir=rtl] input[type=number] { text-align: right; }
 .lang-seg { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0 8px; }
+
+/* =====================================================================
+   Thèmes « design » (Paramètres → Apparence) : Graphite, Néon, Prune.
+   Toujours sombres ; ils fixent leur propre couleur (pas de data-accent).
+   ===================================================================== */
+:root[data-theme="forge"], :root[data-theme="neon"], :root[data-theme="plum"] { color-scheme: dark; --ok-soft: rgba(74, 222, 128, .14); --warn-soft: rgba(251, 191, 36, .14); --bad-soft: rgba(248, 113, 113, .15); --info-soft: rgba(96, 165, 250, .15); --ok: #4ade80; --warn: #fbbf24; --bad: #f87171; --info: #60a5fa; }
+
+/* Graphite — gris anthracite, orange lumineux */
+:root[data-theme="forge"] {
+  --bg: #1b2126; --surface: #262e35; --surface-2: #2e3740; --text: #eef1f3; --muted: #93a0ab; --border: rgba(255, 255, 255, .08);
+  --primary: #ff7a1a; --primary-2: #ffa149; --on-primary: #1f0f02; --primary-soft: rgba(255, 122, 26, .16);
+  --radius: 18px; --shadow: 0 10px 30px rgba(0, 0, 0, .35), inset 0 1px 0 rgba(255, 255, 255, .05);
+}
+:root[data-theme="forge"] body { background: radial-gradient(1200px 700px at 85% -10%, #3a454e 0%, transparent 60%), radial-gradient(900px 600px at -10% 110%, #2b1a0e 0%, transparent 55%), var(--bg); background-attachment: fixed; }
+:root[data-theme="forge"] .card { background: linear-gradient(160deg, #2c353d 0%, #232a30 100%); }
+:root[data-theme="forge"] .btn.primary, :root[data-theme="forge"] .kpi.accent { background: linear-gradient(135deg, #ff9a3d 0%, #ff6a00 100%); border-color: transparent; box-shadow: 0 6px 22px rgba(255, 106, 0, .38); }
+:root[data-theme="forge"] .kpi .value, :root[data-theme="forge"] .wallet .w-bal { letter-spacing: -.01em; }
+:root[data-theme="forge"] .kpi .label, :root[data-theme="forge"] .tbl th, :root[data-theme="forge"] h3 { text-transform: uppercase; letter-spacing: .06em; }
+:root[data-theme="forge"] .nav a.active { background: linear-gradient(90deg, rgba(255, 122, 26, .22), rgba(255, 122, 26, .06)); color: #ffb070; box-shadow: inset 3px 0 0 #ff7a1a; }
+
+/* Néon — bleu nuit, verre, cyan et orange */
+:root[data-theme="neon"] {
+  --bg: #060a12; --surface: rgba(18, 27, 41, .72); --surface-2: rgba(30, 44, 64, .6); --text: #e6f1fb; --muted: #8aa0b6; --border: rgba(56, 189, 248, .18);
+  --primary: #22d3ee; --primary-2: #67e8f9; --on-primary: #03202a; --primary-soft: rgba(34, 211, 238, .14);
+  --radius: 18px; --shadow: 0 0 0 1px rgba(56, 189, 248, .06), 0 12px 34px rgba(0, 0, 0, .5), inset 0 1px 0 rgba(255, 255, 255, .06);
+}
+:root[data-theme="neon"] body { background: radial-gradient(900px 520px at 80% 0%, rgba(14, 116, 144, .35), transparent 60%), radial-gradient(800px 500px at 0% 100%, rgba(234, 88, 12, .18), transparent 60%), var(--bg); background-attachment: fixed; }
+:root[data-theme="neon"] .card, :root[data-theme="neon"] .sidebar, :root[data-theme="neon"] .bottomnav { backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+:root[data-theme="neon"] .sidebar, :root[data-theme="neon"] .bottomnav { background: rgba(8, 14, 24, .78); }
+:root[data-theme="neon"] dialog#modal { background: #0d1522; box-shadow: 0 0 0 1px rgba(56, 189, 248, .25), 0 0 40px rgba(34, 211, 238, .15), 0 24px 70px rgba(0, 0, 0, .6); }
+:root[data-theme="neon"] .btn.primary { box-shadow: 0 0 18px rgba(34, 211, 238, .45); }
+:root[data-theme="neon"] .kpi.accent { background: linear-gradient(135deg, rgba(34, 211, 238, .9), rgba(14, 116, 144, .9)); box-shadow: 0 0 26px rgba(34, 211, 238, .35); }
+:root[data-theme="neon"] .kpi:not(.accent):nth-child(2) .value { color: #fb923c; text-shadow: 0 0 14px rgba(251, 146, 60, .45); }
+:root[data-theme="neon"] .nav a.active { color: #a5f3fc; box-shadow: inset 0 0 0 1px rgba(34, 211, 238, .35), 0 0 14px rgba(34, 211, 238, .18); }
+
+/* Prune — violet-gris doux, corail */
+:root[data-theme="plum"] {
+  --bg: #241f2c; --surface: #3a3445; --surface-2: #443d50; --text: #f1edf5; --muted: #a79fb3; --border: rgba(255, 255, 255, .07);
+  --primary: #f2704e; --primary-2: #ff9478; --on-primary: #2a0d05; --primary-soft: rgba(242, 112, 78, .16);
+  --radius: 20px; --shadow: 0 8px 24px rgba(10, 6, 16, .35);
+}
+:root[data-theme="plum"] body { background: radial-gradient(700px 600px at 90% 30%, rgba(196, 86, 58, .28), transparent 65%), radial-gradient(900px 700px at 0% 0%, #2d2840, transparent 60%), var(--bg); background-attachment: fixed; }
+:root[data-theme="plum"] .kpi .value { font-weight: 300; font-size: 26px; }
+:root[data-theme="plum"] .kpi.accent { background: #4a4257; color: var(--text); }
+:root[data-theme="plum"] .kpi.accent .value { color: var(--primary-2); }
+:root[data-theme="plum"] .badge { border-radius: 999px; }
+:root[data-theme="plum"] .nav a.active { background: rgba(242, 112, 78, .14); color: #ffb39f; }
+
+:root[data-theme="forge"] .sidebar, :root[data-theme="plum"] .sidebar { background: color-mix(in srgb, var(--surface) 82%, transparent); }
+:root[data-theme="forge"] dialog::backdrop, :root[data-theme="neon"] dialog::backdrop, :root[data-theme="plum"] dialog::backdrop { background: rgba(0, 0, 0, .6); }
+
+/* Choix du thème : vignettes d'aperçu */
+.theme-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; width: 100%; }
+.theme-tile { border: 2px solid var(--border); border-radius: 14px; padding: 0; overflow: hidden; cursor: pointer; background: none; color: var(--text); font: inherit; text-align: start; }
+.theme-tile.on { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
+.theme-tile .tt-prev { height: 74px; padding: 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.theme-tile .tt-prev i { border-radius: 7px; display: block; }
+.theme-tile .tt-name { display: block; padding: 7px 10px; font-weight: 600; font-size: 13px; background: var(--surface-2); }
+.set-row.theme-row { flex-direction: column; align-items: stretch; gap: 8px; }
