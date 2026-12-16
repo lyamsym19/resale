@@ -34,11 +34,19 @@ function makeRecoverSpace(K) {
   const farmPayer = () => (MULTI ? curUnit().payer || K.payer : db.settings[`${K.key}Payer`] || K.payer);
   const farmName = () => (MULTI ? curUnit().name : db.settings[`${K.key}Name`] || K.name);
   const unitName = (x) => (MULTI ? unitById(unitOf(x))?.name || K.name : farmName());
+  // Couleur de chaque ferme : choisie par l'utilisateur, sinon attribuée dans l'ordre de création
+  const UNIT_COLORS = ['#2e7d32', '#1565c0', '#e65100', '#6a1b9a', '#00838f', '#c62828', '#6d4c41', '#ad1457', '#283593', '#827717'];
+  const unitColor = (u) => (u && /^#[0-9a-f]{6}$/i.test(u.color || '') ? u.color : UNIT_COLORS[Math.max(0, units().indexOf(u)) % UNIT_COLORS.length]);
+  const unitColorOf = (x) => unitColor(unitById(unitOf(x)));
+  const unitTag = (x) => `<span class="unit-tag" style="--u:${unitColorOf(x)}"><i></i>${esc(unitName(x))}</span>`;
   function unitBar() {
     if (!MULTI) return '';
     const act = units().filter((u) => u.active !== false), cur = curUnit();
-    return `<div class="unit-bar">${icon(SECTIONS[K.key].icon)}<div class="seg sm">${act.map((u) => `<button type="button" data-action="${K.key}Unit" data-id="${u.id}" class="${u.id === cur.id ? 'on' : ''}">${esc(u.name)}</button>`).join('')}</div>
-      <a class="small" href="#/${K.key}-units">${act.length > 1 ? 'Toutes les fermes' : '+ Ajouter une ferme'}</a></div>`;
+    return `<div class="unit-hero" style="--u:${unitColor(cur)}">
+      <div class="unit-hero-main">${icon(SECTIONS[K.key].icon)}<div class="unit-hero-txt"><div class="unit-hero-k">Ferme</div><h2>${esc(cur.name)}</h2><div class="unit-hero-sub">Remboursée par ${esc(cur.payer || K.payer)}${cur.note ? ` · ${esc(cur.note)}` : ''}</div></div>
+        <a class="unit-hero-link" href="#/${K.key}-units">${act.length > 1 ? 'Toutes les fermes' : '+ Ajouter une ferme'}</a></div>
+      ${act.length > 1 ? `<div class="unit-switch">${act.map((u) => `<button type="button" data-action="${K.key}Unit" data-id="${u.id}" class="unit-chip ${u.id === cur.id ? 'on' : ''}" style="--c:${unitColor(u)}"><i></i>${esc(u.name)}</button>`).join('')}</div>` : ''}
+    </div>`;
   }
 
   /* ------------------------------ Catégories ------------------------------ */
@@ -186,7 +194,7 @@ function makeRecoverSpace(K) {
     const period = { month: [month, fmtMonth(m)], year: [year, `année ${y}`], all: [EX(), 'depuis le début'] }[ui[`${K.key}_period`]];
     const html = `${unitBar()}
       <div class="grid kpis">
-        <div class="card kpi accent"><div class="label">À récupérer</div><div class="value">${money(freeT + waiting)}</div><div class="sub">auprès de ${esc(farmPayer())}</div></div>
+        <div class="card kpi accent"${MULTI ? ` style="background:${unitColor(curUnit())};color:#fff"` : ''}><div class="label">À récupérer</div><div class="value">${money(freeT + waiting)}</div><div class="sub">auprès de ${esc(farmPayer())}</div></div>
         <div class="card kpi"><div class="label">Dépenses — ${fmtMonth(m)}</div><div class="value">${money(sum(month, (e) => num(e.amount)))}</div><div class="sub">${month.length} dépense(s) · année : ${money(sum(year, (e) => num(e.amount)))}</div></div>
         <div class="card kpi"><div class="label">Pas encore déclarées</div><div class="value ${freeT > EPS ? 'neg' : ''}">${money(freeT)}</div><div class="sub">${free.length} dépense(s) hors relevé</div></div>
         <div class="card kpi"><div class="label">Remboursé en ${y}</div><div class="value pos">${money(paidY)}</div><div class="sub">en attente : ${money(waiting)} (${open.length} relevé(s))</div></div>
@@ -263,7 +271,7 @@ function makeRecoverSpace(K) {
     const [l, c, st] = repStatus(r), ex = repExpenses(r), counted = ex.filter(fCounted), rej = ex.filter((e) => e.rejected);
     const draft = r.status === 'draft' && !(r.payments || []).length;
     const html = `
-      <p><a href="#/${K.key}-reports" class="small">← Relevés</a>${MULTI ? ` · <span class="badge">${esc(unitName(r))}</span>` : ''}</p>
+      <p><a href="#/${K.key}-reports" class="small">← Relevés</a>${MULTI ? ` · ${unitTag(r)}` : ''}</p>
       <div class="grid kpis">
         <div class="card kpi accent"><div class="label">Total à rembourser</div><div class="value">${money(repTotal(r))}</div><div class="sub">${counted.length} dépense(s)${rej.length ? ` · ${rej.length} refusée(s)` : ''}</div></div>
         <div class="card kpi"><div class="label">Remboursé</div><div class="value pos">${money(repPaid(r))}</div><div class="sub">${(r.payments || []).length} paiement(s)</div></div>
@@ -557,7 +565,7 @@ function makeRecoverSpace(K) {
     if (none > 0) sumRows.push(`<tr class="lv0"><td>(sans catégorie)</td><td class="num">${money(none)}</td></tr>`);
     return `<div class="p-page farm-print">
       <div class="p-head">
-        <div><h1>${esc(unitName(r))}</h1>${[S.company !== unitName(r) ? S.company : '', S.address, S.phone].filter(Boolean).map((x) => `<div>${esc(x)}</div>`).join('')}</div>
+        <div><h1${MULTI ? ` style="color:${unitColorOf(r)}"` : ''}>${esc(unitName(r))}</h1>${[S.company !== unitName(r) ? S.company : '', S.address, S.phone].filter(Boolean).map((x) => `<div>${esc(x)}</div>`).join('')}</div>
         <div style="text-align:right"><h1>${K.L.printTitle}</h1><div>N° <b>${esc(r.number)}</b></div><div>Date : ${fmtDate(r.date)}</div>${r.from || r.to ? `<div>Période : ${r.from ? fmtDate(r.from) : '…'} au ${r.to ? fmtDate(r.to) : '…'}</div>` : ''}</div>
       </div>
       <div class="p-box"><b>À l'attention de :</b> ${esc(r.payer || farmPayer())} — ${K.payerRole}<div>Objet : ${K.L.object}</div>${r.note ? `<div>${esc(r.note)}</div>` : ''}</div>
@@ -965,8 +973,8 @@ function makeRecoverSpace(K) {
       const act = rows.filter((x) => x.u.active !== false);
       const html = `
         <div class="chips"><div class="chip">Fermes<b>${act.length}</b></div><div class="chip">Dépenses ${today().slice(0, 4)}<b>${money(sum(act, (x) => x.s.year))}</b></div><div class="chip">À récupérer (total)<b class="neg">${money(sum(act, (x) => x.s.pending))}</b></div><div class="chip">Remboursé<b class="pos">${money(sum(act, (x) => x.s.refunded))}</b></div></div>
-        <div class="unit-grid">${rows.map(({ u, s }) => `<div class="card unit-tile ${u.id === cur.id ? 'cur' : ''} ${u.active === false ? 'off' : ''}">
-          <div class="section-head"><b>${esc(u.name)}</b>${u.id === cur.id ? '<span class="badge info">ferme ouverte</span>' : u.active === false ? '<span class="badge bad">inactive</span>' : ''}</div>
+        <div class="unit-grid">${rows.map(({ u, s }) => `<div class="card unit-tile ${u.id === cur.id ? 'cur' : ''} ${u.active === false ? 'off' : ''}" style="--u:${unitColor(u)}">
+          <div class="unit-tile-head"><h3>${esc(u.name)}</h3>${u.id === cur.id ? '<span class="badge info">ferme ouverte</span>' : u.active === false ? '<span class="badge bad">inactive</span>' : ''}</div>
           <div class="muted small">Remboursée par ${esc(u.payer || K.payer)}${u.note ? ` · ${esc(u.note)}` : ''}</div>
           <div class="unit-nums">
             <div><span>Ce mois</span><b>${money(s.month)}</b></div>
@@ -990,6 +998,7 @@ function makeRecoverSpace(K) {
           ${field('Nom de la ferme *', inp('name', u?.name || '', 'required autocomplete="off" placeholder="ex. Ferme de Bouira"'), 'full')}
           ${field(`Remboursée par (${K.payerRole})`, inp('payer', u?.payer || K.payer), 'full')}
           ${field('Note', inp('note', u?.note || '', 'placeholder="ex. lieu, superficie, élevage…"'), 'full')}
+          ${field('Couleur', `<div class="swatches">${(() => { const curC = u ? unitColor(u) : UNIT_COLORS.find((c) => !units().some((x) => unitColor(x) === c)) || UNIT_COLORS[units().length % UNIT_COLORS.length]; return [...new Set([...UNIT_COLORS, curC])].map((c) => `<label class="swatch" style="--u:${c}" title="${c}"><input type="radio" name="color" value="${c}" ${c === curC ? 'checked' : ''}><span></span></label>`).join(''); })()}</div>`, 'full')}
           ${u ? `<label class="check"><input type="checkbox" name="active" ${u.active !== false ? 'checked' : ''}> Active</label>` : ''}
         </div>`,
         footExtra: u ? `<button type="button" class="btn danger" data-action="${K.key}UnitDel" data-id="${u.id}" ${used || units().length < 2 ? `disabled title="${used ? 'Cette ferme a des dépenses ou des relevés : désactivez-la plutôt' : 'Il faut au moins une ferme'}"` : ''}>${icon('trash')} Supprimer</button>` : '',
@@ -997,7 +1006,7 @@ function makeRecoverSpace(K) {
           const name = f.name.trim();
           if (!name) { toast('Le nom est obligatoire', 'bad'); return false; }
           if (units().some((x) => x.id !== id && norm(x.name) === norm(name))) { toast('Cette ferme existe déjà', 'bad'); return false; }
-          const rec = { name, payer: f.payer.trim() || K.payer, note: f.note.trim(), active: u ? f.active === 'on' : true };
+          const rec = { name, payer: f.payer.trim() || K.payer, note: f.note.trim(), color: /^#[0-9a-f]{6}$/i.test(f.color || '') ? f.color : '', active: u ? f.active === 'on' : true };
           if (u && !rec.active && units().filter((x) => x.active !== false && x.id !== u.id).length === 0) { toast('Il faut au moins une ferme active', 'bad'); return false; }
           if (u) { const renamed = u.name !== name; Object.assign(u, rec); if (renamed) for (const e of db[K.exps]) if (e.txId && unitOf(e) === u.id) syncFarmExpTx(e); }
           else { const nu = { id: uid(), createdAt: Date.now(), ...rec }; units().push(nu); setUnit(nu.id); }
