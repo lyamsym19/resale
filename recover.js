@@ -39,6 +39,89 @@ function makeRecoverSpace(K) {
   const unitColor = (u) => (u && /^#[0-9a-f]{6}$/i.test(u.color || '') ? u.color : UNIT_COLORS[Math.max(0, units().indexOf(u)) % UNIT_COLORS.length]);
   const unitColorOf = (x) => unitColor(unitById(unitOf(x)));
   const unitTag = (x) => `<span class="unit-tag" style="--u:${unitColorOf(x)}"><i></i>${esc(unitName(x))}</span>`;
+  /* ---- Numérotation interne (N° FB-2026-0001) + QR code + justificatifs ---- */
+  const REFS = !!K.refs && MULTI;
+  const SMALLW = new Set(['de', 'du', 'des', 'la', 'le', 'les', 'd', 'l', 'et', 'el', 'a', 'au', 'aux']);
+  const autoPrefix = (name) => (norm(name).replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter((w) => w && !SMALLW.has(w)).map((w) => w[0]).join('').slice(0, 4).toUpperCase() || 'F');
+  function unitPrefix(u) {
+    if (u?.prefix) return u.prefix;
+    const p = autoPrefix(u?.name || K.name);
+    const same = units().filter((x) => (x.prefix ? x.prefix === p : autoPrefix(x.name) === p));
+    const i = same.indexOf(u);
+    return i > 0 ? `${p}${i + 1}` : p;
+  }
+  function nextRef(unitId, date) {
+    const u = unitById(unitId), y = String(date || today()).slice(0, 4), pre = `${unitPrefix(u)}-${y}-`;
+    let n = 0;
+    for (const e of db[K.exps]) if (e.ref?.startsWith(pre)) n = Math.max(n, parseInt(e.ref.slice(pre.length), 10) || 0);
+    if (u) { u.seq = { ...(u.seq || {}) }; n = Math.max(n, u.seq[y] || 0) + 1; u.seq[y] = n; } else n++;
+    return pre + String(n).padStart(4, '0');
+  }
+  function ensureRefs() {
+    if (!REFS) return false;
+    const todo = db[K.exps].filter((e) => !e.ref).sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.createdAt || 0) - (b.createdAt || 0));
+    for (const e of todo) e.ref = nextRef(unitOf(e), e.date);
+    return todo.length > 0;
+  }
+  const refUrl = (e) => `${location.origin}${location.pathname}#/${K.key}-ref/${encodeURIComponent(e.ref)}`;
+  const refTag = (e) => (REFS && e.ref ? `<span class="exp-ref">${esc(e.ref)}</span>` : '');
+  const rcCount = (e) => (e.receipts || []).length;
+  const rcTag = (e) => (rcCount(e) ? `<span class="rc-tag" title="${rcCount(e)} justificatif(s)">${icon('clip')}${rcCount(e) > 1 ? rcCount(e) : ''}</span>` : '');
+  function labelHtml(e) {
+    return `<div class="qr-label" style="--u:${unitColorOf(e)}">${qrSvg(refUrl(e), 116)}<div class="ql-txt"><div class="ql-farm">${esc(unitName(e))}</div><div class="ql-ref">${esc(e.ref || '')}</div><div class="ql-line">${fmtDate(e.date)} · <b>${esc(moneyTxt(e.amount))}</b></div><div class="ql-cat">${esc(fcPath(e.catId))}</div>${e.supplier ? `<div class="ql-cat">${esc(e.supplier)}</div>` : ''}</div></div>`;
+  }
+  function printLabels(list) {
+    if (!list.length) return toast('Aucune dépense', 'warn');
+    if (ensureRefs()) save();
+    $('#print').innerHTML = `<div class="p-page qr-sheet">${list.map(labelHtml).join('')}</div>`;
+    closeModal(); setTimeout(() => window.print(), 80);
+  }
+  // Justificatifs : fichiers dans IndexedDB (sur l'appareil), la liste {id, name, type, size} dans la dépense
+  async function rcAdd(files, list) {
+    try { navigator.storage?.persist?.(); } catch {}
+    for (const file of files) {
+      if (!/^image\//.test(file.type) && file.type !== 'application/pdf') { toast(`${file.name} : seulement des photos ou des PDF`, 'warn'); continue; }
+      if (file.size > 15e6) { toast(`${file.name} : trop gros (15 Mo maximum)`, 'warn'); continue; }
+      const blob = await compressImage(file);
+      const conv = blob !== file;
+      const meta = { id: uid(), name: conv ? `${(file.name || 'photo').replace(/\.[^.]+$/, '')}.jpg` : file.name || 'justificatif', type: blob.type || file.type, size: blob.size, at: Date.now() };
+      try { await fileStore.put({ ...meta, space: K.key, blob }); } catch { toast("Impossible d'enregistrer le justificatif (stockage plein ?)", 'bad'); continue; }
+      list.push(meta);
+    }
+  }
+  async function rcRender(box, list, editable) {
+    box.innerHTML = list.length ? list.map((m) => `<div class="rc-item"><button type="button" class="rc-open ${m.type === 'application/pdf' ? 'pdf' : ''}" data-fid="${m.id}" title="${esc(m.name)}">${m.type === 'application/pdf' ? `${icon('file')}<span>PDF</span>` : ''}</button>${editable ? `<button type="button" class="rc-del" data-fid="${m.id}" aria-label="Retirer" title="Retirer">×</button>` : ''}</div>`).join('') : '<span class="muted small">Aucun justificatif.</span>';
+    for (const m of list) {
+      const el = box.querySelector(`.rc-open[data-fid="${m.id}"]`); if (!el) continue;
+      const f = await fileStore.get(m.id).catch(() => null);
+      if (!f) { el.classList.add('missing'); el.innerHTML = '<span>absent sur cet appareil</span>'; continue; }
+      if (m.type.startsWith('image/')) { el.style.backgroundImage = `url(${URL.createObjectURL(f.blob)})`; el.classList.add('img'); }
+    }
+  }
+  async function rcOpen(id, title = '') {
+    const f = await fileStore.get(id).catch(() => null);
+    if (!f) return toast('Ce justificatif a été ajouté sur un autre appareil', 'warn');
+    const url = URL.createObjectURL(f.blob);
+    const v = document.createElement('dialog'); v.className = 'rc-viewer';
+    v.innerHTML = `<div class="rc-v-bar"><b>${esc(title || f.name)}</b><span><a class="btn sm" href="${url}" download="${esc(f.name)}">${icon('download')} Enregistrer</a> <button type="button" class="btn sm" data-x>${icon('x')} Fermer</button></span></div>${f.type === 'application/pdf' ? `<iframe src="${url}" title="${esc(f.name)}"></iframe>` : `<img src="${url}" alt="${esc(f.name)}">`}`;
+    document.body.append(v);
+    const close = () => { v.close(); v.remove(); URL.revokeObjectURL(url); };
+    v.addEventListener('click', (ev) => { if (ev.target === v || ev.target.closest('[data-x]') || ev.target.tagName === 'IMG') close(); });
+    v.addEventListener('cancel', (ev) => { ev.preventDefault(); close(); });
+    v.showModal();
+  }
+  const rcDrop = (list) => list.forEach((m) => fileStore.del(m.id).catch(() => {}));
+  // Ménage : fichiers orphelins (ajoutés puis jamais enregistrés), au plus une fois par jour
+  if (REFS) setTimeout(async () => {
+    try {
+      const k = `resale-${K.key}-rcgc`, last = +localStorage.getItem(k) || 0;
+      if (Date.now() - last < 864e5 || !db[K.exps].length) return;
+      localStorage.setItem(k, String(Date.now()));
+      const used = new Set(COLLS.flatMap((c) => db[c] || []).flatMap((r) => (r.receipts || []).map((m) => m.id)));
+      for (const f of await fileStore.all()) if (f.space === K.key && !used.has(f.id) && Date.now() - (f.at || 0) > 7 * 864e5) await fileStore.del(f.id);
+    } catch {}
+  }, 8000);
+
   function unitBar() {
     if (!MULTI) return '';
     const act = units().filter((u) => u.active !== false), cur = curUnit();
@@ -165,8 +248,8 @@ function makeRecoverSpace(K) {
     return list.map((e) => {
       const [lbl, cls] = expState(e);
       return `<tr class="clickable ${e.rejected ? 'rejected' : ''}" data-action="${K.key}Exp" data-id="${e.id}">
-        ${td('', `${fmtDate(e.date)} · ${esc(fcPath(e.catId))}`, 'td-main')}
-        ${td('Description', `${e.supplier ? `<b>${esc(e.supplier)}</b> ` : ''}${artTag(e)}${esc(e.note || '')}${e.walletId ? ` <span class="muted small">· ${esc(walletName(e.walletId))}</span>` : ''}` || '—')}
+        ${td('', `${refTag(e)}${fmtDate(e.date)} · ${esc(fcPath(e.catId))}`, 'td-main')}
+        ${td('Description', `${rcTag(e)}${e.supplier ? `<b>${esc(e.supplier)}</b> ` : ''}${artTag(e)}${esc(e.note || '')}${e.walletId ? ` <span class="muted small">· ${esc(walletName(e.walletId))}</span>` : ''}` || '—')}
         ${showRep ? td('Statut', `<span class="badge ${cls}">${esc(lbl)}</span>`) : ''}
         ${td('Montant', `<b>${money(e.amount)}</b>`, 'num')}
         ${td('', btnI(`${K.key}Exp`, 'edit', 'Modifier', `data-id="${e.id}"`) + btnI(`${K.key}ExpDel`, 'trash', 'Supprimer', `data-id="${e.id}"`, 'danger'), 'td-actions')}</tr>`;
@@ -192,6 +275,7 @@ function makeRecoverSpace(K) {
     const waiting = sum(open, (r) => repRest(r));
     const paidY = sum(RP(), (r) => sum((r.payments || []).filter((p) => (p.date || '').startsWith(y)), (p) => num(p.amount)));
     const period = { month: [month, fmtMonth(m)], year: [year, `année ${y}`], all: [EX(), 'depuis le début'] }[ui[`${K.key}_period`]];
+    if (ensureRefs()) save();
     const html = `${unitBar()}
       <div class="grid kpis">
         <div class="card kpi accent"${MULTI ? ` style="background:${unitColor(curUnit())};color:#fff"` : ''}><div class="label">À récupérer</div><div class="value">${money(freeT + waiting)}</div><div class="sub">auprès de ${esc(farmPayer())}</div></div>
@@ -217,10 +301,10 @@ function makeRecoverSpace(K) {
   }
 
   function viewFarmExpenses() {
-    if (ensureFarmCats()) save();
+    if (ensureFarmCats() | ensureRefs()) save();
     ui[`${K.key}_q`] ??= ''; ui[`${K.key}_m`] ??= ''; ui[`${K.key}_c`] ??= ''; ui[`${K.key}_s`] ??= '';
     const html = `${unitBar()}<div class="toolbar">
-        <input class="search" type="search" placeholder="${K.partyLabel}${K.artisanColl ? ', artisan' : ''}, description…" data-filter="${K.key}_q" value="${esc(ui[`${K.key}_q`])}">
+        <input class="search" type="search" placeholder="${REFS ? 'N°, ' : ''}${K.partyLabel}${K.artisanColl ? ', artisan' : ''}, description…" data-filter="${K.key}_q" value="${esc(ui[`${K.key}_q`])}">
         <select data-filter="${K.key}_c">${opts(fcOptions(), ui[`${K.key}_c`])}</select>
         <select data-filter="${K.key}_s">${opts([['', 'Tous les statuts'], ['free', 'Non déclarées'], ['pending', 'En attente de remboursement'], ['paid', 'Remboursées'], ['rejected', 'Refusées']], ui[`${K.key}_s`])}</select>
         <input type="month" data-filter="${K.key}_m" value="${esc(ui[`${K.key}_m`])}" title="Mois">
@@ -229,7 +313,7 @@ function makeRecoverSpace(K) {
       if (!EX().length) return empty('receipt', 'Aucune dépense pour le moment.', `<button class="btn primary" data-action="${K.key}Exp">${icon('plus')} Ajouter une dépense</button> <button class="btn" data-action="${K.key}Import">${icon('upload')} Importer depuis Excel</button>`);
       const q = norm(ui[`${K.key}_q`]), sub = ui[`${K.key}_c`] ? fcSubtree(ui[`${K.key}_c`]) : null;
       const rows = EX().filter((e) => (!ui[`${K.key}_m`] || e.date.startsWith(ui[`${K.key}_m`])) && (!sub || sub.has(e.catId)) && (!ui[`${K.key}_s`] || expState(e)[2] === ui[`${K.key}_s`])
-        && (!q || norm(`${e.supplier} ${artName(e)} ${e.note} ${fcPath(e.catId)}`).includes(q)))
+        && (!q || norm(`${e.ref || ''} ${e.supplier} ${artName(e)} ${e.note} ${fcPath(e.catId)}`).includes(q)))
         .sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || 0) - (a.createdAt || 0));
       if (!rows.length) return empty('eye', 'Aucun résultat pour ces filtres.');
       const tot = (k) => sum(rows.filter((e) => expState(e)[2] === k), (e) => num(e.amount));
@@ -251,6 +335,7 @@ function makeRecoverSpace(K) {
   }
 
   function viewFarmReports() {
+    if (ensureRefs()) save();
     const rows = [...RP()].sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || 0) - (a.createdAt || 0));
     const html = `${unitBar()}
       <div class="chips"><div class="chip">Total des relevés<b>${money(sum(rows, repTotal))}</b></div><div class="chip">Remboursé<b class="pos">${money(sum(rows, repPaid))}</b></div><div class="chip">Reste à recevoir<b class="neg">${money(sum(rows, (r) => Math.max(0, repRest(r))))}</b></div><div class="chip">Hors relevé<b>${money(sum(freeExpenses(), (e) => num(e.amount)))}</b></div></div>
@@ -266,6 +351,7 @@ function makeRecoverSpace(K) {
   }
 
   function viewFarmReport(id) {
+    if (ensureRefs()) save();
     const r = byId(db[K.reps], id);
     if (!r) return { title: 'Relevé', html: empty('eye', 'Relevé introuvable.', '<a class="btn" href="#/${K.key}-reports">Retour</a>') };
     const [l, c, st] = repStatus(r), ex = repExpenses(r), counted = ex.filter(fCounted), rej = ex.filter((e) => e.rejected);
@@ -282,6 +368,8 @@ function makeRecoverSpace(K) {
         <button class="btn" data-action="${K.key}ReportPrint" data-id="${id}">${icon('print')} Imprimer / PDF</button>
         <button class="btn" data-action="${K.key}ReportShare" data-id="${id}">${icon('share')} Envoyer</button>
         <button class="btn" data-action="${K.key}ReportCsv" data-id="${id}">${icon('download')} Excel (CSV)</button>
+        ${REFS ? `<button class="btn" data-action="${K.key}ReportPrintRc" data-id="${id}" title="Le relevé, puis chaque justificatif sur sa page">${icon('clip')} Imprimer avec justificatifs</button>
+        <button class="btn" data-action="${K.key}ReportLabels" data-id="${id}" title="Étiquettes à coller sur les tickets / factures">${icon('qr')} Étiquettes QR</button>` : ''}
         ${r.status === 'draft' ? `<button class="btn primary" data-action="${K.key}ReportStatus" data-id="${id}" data-s="sent">${icon('check')} Marquer envoyé</button>` : ''}
         ${r.status === 'sent' && st !== 'paid' ? `<button class="btn primary" data-action="${K.key}ReportStatus" data-id="${id}" data-s="verified">${icon('check')} Marquer vérifié</button>` : ''}
         ${st !== 'paid' ? `<button class="btn ok" data-action="${K.key}Pay" data-id="${id}">${icon('in')} Remboursement reçu</button>` : ''}
@@ -296,10 +384,10 @@ function makeRecoverSpace(K) {
           ${(r.payments || []).length ? `<div class="list farm-list">${r.payments.map((p) => `<div class="list-item"><span>${fmtDate(p.date)} — <b>${money(p.amount)}</b><br><span class="muted small">${p.walletId ? `encaissé dans ${esc(walletName(p.walletId))}` : 'hors trésorerie'}${p.note ? ` · ${esc(p.note)}` : ''}</span></span>${btnI(`${K.key}PayDel`, 'trash', 'Supprimer', `data-id="${id}" data-p="${p.id}"`, 'danger')}</div>`).join('')}</div>` : '<p class="muted small">Aucun remboursement pour le moment.</p>'}
         </div>
       </div>
-      <div class="card section"><h3>Dépenses du relevé</h3>
-        ${ex.length ? table(['Date · catégorie', 'Description', 'Montant#', ''], ex.map((e) => `<tr class="${e.rejected ? 'rejected' : ''}">
-          ${td('', `${fmtDate(e.date)} · ${esc(fcPath(e.catId))}${e.rejected ? ' <span class="badge bad">refusée</span>' : ''}`, 'td-main')}
-          ${td('Description', `${e.supplier ? `<b>${esc(e.supplier)}</b> ` : ''}${artTag(e)}${esc(e.note || '')}` || '—')}
+      <div class="card section"><div class="section-head"><h3>Dépenses du relevé</h3>${REFS && ex.length ? `<span class="badge ${ex.every(rcCount) ? 'ok' : 'warn'}">justificatifs : ${ex.filter(rcCount).length}/${ex.length}</span>` : ''}</div>
+        ${ex.length ? table(['Date · catégorie', 'Description', 'Montant#', ''], ex.map((e) => `<tr class="clickable ${e.rejected ? 'rejected' : ''}" data-action="${K.key}Exp" data-id="${e.id}">
+          ${td('', `${refTag(e)}${fmtDate(e.date)} · ${esc(fcPath(e.catId))}${e.rejected ? ' <span class="badge bad">refusée</span>' : ''}`, 'td-main')}
+          ${td('Description', `${rcTag(e)}${e.supplier ? `<b>${esc(e.supplier)}</b> ` : ''}${artTag(e)}${esc(e.note || '')}` || '—')}
           ${td('Montant', money(e.amount), 'num')}
           ${td('', (draft ? btnI(`${K.key}Exp`, 'edit', 'Modifier', `data-id="${e.id}"`) + btnI(`${K.key}ReportRemove`, 'x', 'Retirer du relevé', `data-id="${e.id}"`) : '') + (st !== 'paid' || e.rejected ? `<button type="button" class="btn sm" data-action="${K.key}Reject" data-id="${e.id}">${e.rejected ? 'Rétablir' : 'Refuser'}</button>` : ''), 'td-actions')}</tr>`), `<tfoot><tr>${td('', 'Total', 'td-main')}${td('', '')}${td('Total', money(repTotal(r)), 'num')}${td('', '')}</tr></tfoot>`) : '<p class="muted small">Aucune dépense dans ce relevé.</p>'}
       </div>
@@ -333,6 +421,15 @@ function makeRecoverSpace(K) {
     [`${K.key}-exp`]: viewFarmExpenses,
     [`${K.key}-reports`]: viewFarmReports,
     [`${K.key}-report`]: (id) => viewFarmReport(id),
+    [`${K.key}-ref`]: (ref) => {
+      if (ensureRefs()) save();
+      const want = decodeURIComponent(ref || '').trim().toUpperCase(), e = db[K.exps].find((x) => (x.ref || '').toUpperCase() === want);
+      if (!e) return { title: 'Dépense introuvable', html: empty('eye', `Aucune dépense n° ${esc(want)} sur cet appareil.`, `<a class="btn" href="#/${K.key}-exp">Voir les dépenses</a>`) };
+      if (MULTI) setUnit(unitOf(e));
+      history.replaceState(null, '', `#/${K.key}-exp`);
+      setTimeout(() => farmExpForm(e.id), 50);
+      return viewFarmExpenses();
+    },
     [`${K.key}-cats`]: viewFarmCats,
   });
   SECTIONS[K.key].stat = farmHomeStat;
@@ -403,10 +500,18 @@ function makeRecoverSpace(K) {
     const r = e && fRep(e), locked = repLocked(r);
     const d = e || { date: today(), amount: preset.amount || '', catId: preset.catId || ui[`${K.key}_lastCat`] || '', supplier: preset.party || '', artisanId: preset.artisanId || '', jobId: preset.jobId || '', note: '', walletId: ui[`${K.key}_lastWallet`] ?? '' };
     const suppliers = [...new Set([...(K.partyColl ? db[K.partyColl].filter((x) => x.active !== false).map((x) => x.name) : []), ...EX().map((x) => x.supplier)].filter(Boolean))].sort((a, b) => a.localeCompare(b, 'fr'));
+    if (REFS && e && !e.ref && ensureRefs()) save();
+    const rcList = REFS ? [...(e?.receipts || [])] : [], rcStart = new Set(rcList.map((m) => m.id));
+    let rcSaved = false;
+    const refBlock = !REFS ? '' : e?.ref
+      ? `<div class="exp-refbox" style="--u:${unitColorOf(e)}"><div class="qr-mini" data-action="${K.key}ExpLabel" data-id="${e.id}" title="Imprimer l'étiquette">${qrSvg(refUrl(e), 84)}</div><div><div class="muted small">N° de la dépense</div><div class="exp-refbig">${esc(e.ref)}</div><button type="button" class="btn sm" data-action="${K.key}ExpLabel" data-id="${e.id}">${icon('print')} Étiquette QR</button></div></div>`
+      : `<p class="hint">Un numéro (ex. ${esc(unitPrefix(curUnit()))}-${today().slice(0, 4)}-0001) et un QR code seront attribués à l'enregistrement.</p>`;
+    const rcBlock = !REFS ? '' : `<div class="rc-field"><div class="rc-title">${icon('clip')} Justificatifs <span class="muted small">(ticket, facture, photo, PDF)</span></div><div class="rc-list" id="rcList"></div>
+      ${locked ? '' : `<div class="actions-row"><label class="btn sm">${icon('camera')} Prendre une photo<input type="file" accept="image/*" capture="environment" hidden data-rc></label><label class="btn sm">${icon('clip')} Joindre un fichier<input type="file" accept="image/*,application/pdf" multiple hidden data-rc></label></div><span class="hint">Les justificatifs restent sur cet appareil (photos réduites automatiquement).</span>`}</div>`;
     openModal({
       title: e ? (locked ? 'Dépense (relevé envoyé)' : 'Modifier la dépense') : K.L.newExp,
       readOnly: locked,
-      body: `${locked ? `<p class="banner warn">${icon('lock')}<span>Cette dépense est dans le relevé <b>${esc(r.number)}</b> (${repStatus(r)[0].toLowerCase()}). Repassez le relevé en brouillon pour la modifier.</span></p>` : ''}
+      body: `${refBlock}${locked ? `<p class="banner warn">${icon('lock')}<span>Cette dépense est dans le relevé <b>${esc(r.number)}</b> (${repStatus(r)[0].toLowerCase()}). Repassez le relevé en brouillon pour la modifier.</span></p>` : ''}
       <fieldset ${locked ? 'disabled' : ''} style="border:0;padding:0;margin:0"><div class="form-grid">
         ${MULTI && units().filter((u) => u.active !== false).length > 1 ? field('Ferme', sel('unitId', units().filter((u) => u.active !== false || u.id === unitOf(e)).map((u) => [u.id, u.name]), e ? unitOf(e) : curUnit().id) + (e?.reportId ? '<span class="hint">dans un relevé : ferme non modifiable</span>' : ''), 'full') : ''}
         ${field('Date', inp('date', d.date, 'type="date" required'))}
@@ -417,9 +522,26 @@ function makeRecoverSpace(K) {
         ${field('Payé avec', sel('walletId', [['', 'Mon argent (hors trésorerie)'], ...walletOpts()], d.walletId || ''))}
         ${field('Description / détail', inp('note', d.note, `placeholder="${esc(K.notePh)}"`), 'full')}
       </div></fieldset>
+      ${rcBlock}
       ${r && !locked ? `<p class="hint">Dans le relevé brouillon ${esc(r.number)}.</p>` : ''}`,
       footExtra: e && !locked ? `<button type="button" class="btn danger" data-action="${K.key}ExpDel" data-id="${e.id}">${icon('trash')} Supprimer</button>` : '',
-      onMount(form) { if (!locked) bindCatPicker(form); bindArtField(form); bindJobSelect(form); },
+      onMount(form) {
+        if (!locked) bindCatPicker(form); bindArtField(form); bindJobSelect(form);
+        const box = form.querySelector('#rcList'); if (!box) return;
+        rcRender(box, rcList, !locked);
+        box.addEventListener('click', (ev) => {
+          const del = ev.target.closest('.rc-del'), op = ev.target.closest('.rc-open');
+          if (del) { const i = rcList.findIndex((m) => m.id === del.dataset.fid); if (i >= 0) rcList.splice(i, 1); rcRender(box, rcList, !locked); }
+          else if (op) rcOpen(op.dataset.fid, e?.ref ? `${e.ref} — ${fcPath(e.catId)}` : '');
+        });
+        form.querySelectorAll('[data-rc]').forEach((inpEl) => inpEl.addEventListener('change', async () => {
+          const files = [...inpEl.files]; inpEl.value = ''; if (!files.length) return;
+          box.insertAdjacentHTML('beforeend', '<span class="muted small rc-wait">Ajout…</span>');
+          await rcAdd(files, rcList); rcRender(box, rcList, true);
+        }));
+        // Formulaire fermé sans enregistrer : on retire les fichiers ajoutés entre-temps
+        modal.addEventListener('close', () => { if (!rcSaved) rcDrop(rcList.filter((m) => !rcStart.has(m.id))); }, { once: true });
+      },
       onSubmit(f) {
         const amount = round2(num(f.amount));
         if (amount <= 0) { toast('Montant invalide', 'bad'); return false; }
@@ -442,11 +564,17 @@ function makeRecoverSpace(K) {
           rec.artisanId = ar?.id || '';
           if (db[K.artisanColl].length > before) setTimeout(() => toast(`Nouvel artisan ajouté : ${ar.name}${ar.trade ? ` (${ar.trade})` : ''}`), 2000);
         }
+        if (REFS) rec.receipts = [...rcList];
         let x = e;
+        const movedFrom = e && MULTI ? unitOf(e) : '';
         if (x) Object.assign(x, rec); else { x = { id: uid(), createdAt: Date.now(), reportId: '', rejected: false, txId: '', ...(MULTI ? { unitId: curUnit().id } : {}), ...rec }; db[K.exps].push(x); }
+        if (REFS) {
+          if (!x.ref || (movedFrom && movedFrom !== unitOf(x))) { const old = x.ref; x.ref = nextRef(unitOf(x), x.date); if (old) setTimeout(() => toast(`Nouveau numéro : ${x.ref} (ancien ${old})`), 2400); }
+          rcSaved = true; rcDrop((e?.receipts || []).filter((m) => !rcList.some((n) => n.id === m.id)));
+        }
         syncFarmExpTx(x);
         ui[`${K.key}_lastCat`] = f.catId; ui[`${K.key}_lastWallet`] = f.walletId || '';
-        commit(); toast(e ? 'Dépense modifiée' : `Dépense enregistrée : ${moneyTxt(amount)}`);
+        commit(); toast(e ? 'Dépense modifiée' : `Dépense enregistrée : ${moneyTxt(amount)}${x.ref ? ` — N° ${x.ref}` : ''}`);
       },
     });
   }
@@ -454,9 +582,10 @@ function makeRecoverSpace(K) {
     const e = byId(db[K.exps], id); if (!e) return;
     const r = fRep(e);
     if (repLocked(r)) return toast(`Dépense dans le relevé ${r.number} (envoyé) : impossible de la supprimer`, 'warn');
-    if (!confirm(`Supprimer la dépense de ${moneyTxt(e.amount)} (${fcPath(e.catId)}) ?${e.txId ? '\nLe mouvement de trésorerie lié sera aussi supprimé.' : ''}`)) return;
+    if (!confirm(`Supprimer la dépense ${e.ref ? `${e.ref} ` : ''}de ${moneyTxt(e.amount)} (${fcPath(e.catId)}) ?${e.txId ? '\nLe mouvement de trésorerie lié sera aussi supprimé.' : ''}${rcCount(e) ? `\nSes ${rcCount(e)} justificatif(s) seront aussi supprimés.` : ''}`)) return;
     db[K.exps] = db[K.exps].filter((x) => x.id !== id);
     if (e.txId) db.transactions = db.transactions.filter((t) => t.id !== e.txId);
+    if (e.receipts?.length) rcDrop(e.receipts);
     closeModal(); commit(); toast('Dépense supprimée');
   }
 
@@ -574,10 +703,10 @@ function makeRecoverSpace(K) {
       ${K.partyColl ? partyPrintSummary(counted) : ''}
       ${K.artisanColl ? artPrintSummary(counted) : ''}
       <h3 style="margin-top:18px">Détail des dépenses (${counted.length})</h3>
-      <table><thead><tr><th>Date</th><th>Catégorie</th><th>${K.partyLabel} / détail</th><th class="num">Montant</th></tr></thead><tbody>
-        ${counted.map((e) => `<tr><td>${fmtDate(e.date)}</td><td>${esc(fcPath(e.catId))}</td><td>${esc([e.supplier, artName(e) && `artisan : ${artName(e)}`, e.note].filter(Boolean).join(' — '))}</td><td class="num">${money(e.amount)}</td></tr>`).join('')}
+      <table><thead><tr>${REFS ? '<th>N°</th>' : ''}<th>Date</th><th>Catégorie</th><th>${K.partyLabel} / détail</th>${REFS ? '<th>Justif.</th>' : ''}<th class="num">Montant</th></tr></thead><tbody>
+        ${counted.map((e) => `<tr>${REFS ? `<td style="white-space:nowrap"><b>${esc(e.ref || '')}</b></td>` : ''}<td>${fmtDate(e.date)}</td><td>${esc(fcPath(e.catId))}</td><td>${esc([e.supplier, artName(e) && `artisan : ${artName(e)}`, e.note].filter(Boolean).join(' — '))}</td>${REFS ? `<td>${rcCount(e) ? `oui${rcCount(e) > 1 ? ` (${rcCount(e)})` : ''}` : '—'}</td>` : ''}<td class="num">${money(e.amount)}</td></tr>`).join('')}
       </tbody></table>
-      ${rej.length ? `<p style="margin-top:10px"><small>Dépenses refusées (non comptées) : ${rej.map((e) => `${fmtDate(e.date)} ${esc(fcPath(e.catId))} ${money(e.amount)}`).join(' ; ')}</small></p>` : ''}
+      ${rej.length ? `<p style="margin-top:10px"><small>Dépenses refusées (non comptées) : ${rej.map((e) => `${e.ref ? `${esc(e.ref)} ` : ''}${fmtDate(e.date)} ${esc(fcPath(e.catId))} ${money(e.amount)}`).join(' ; ')}</small></p>` : ''}
       <div class="p-totals">
         <div class="grand"><span>Total à rembourser</span><span>${money(repTotal(r))}</span></div>
         ${(r.payments || []).map((p) => `<div><span>Remboursé le ${fmtDate(p.date)}</span><span>−${money(p.amount)}</span></div>`).join('')}
@@ -594,10 +723,11 @@ function makeRecoverSpace(K) {
   function farmReportCsvFile(r) {
     const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`, n = (v) => String(round2(num(v))).replace('.', ',');
     const A = !!K.artisanColl;
-    const rows = [['Date', 'Catégorie', 'Sous-catégorie', 'Sous-sous-catégorie', K.partyLabel, ...(A ? ['Artisan'] : []), 'Détail', 'Montant', 'Statut']];
-    for (const e of repExpenses(r)) { const ch = fcChain(e.catId).map((c) => c.name); rows.push([fmtDate(e.date), ch[0] || '', ch[1] || '', ch[2] || '', e.supplier, ...(A ? [artName(e, true)] : []), e.note, n(e.amount), e.rejected ? 'Refusée' : 'À rembourser']); }
-    rows.push(['', '', '', '', '', ...(A ? [''] : []), 'TOTAL', n(repTotal(r)), '']);
-    const mi = A ? 7 : 6;
+    const R = REFS ? 1 : 0;
+    const rows = [[...(R ? ['N°'] : []), 'Date', 'Catégorie', 'Sous-catégorie', 'Sous-sous-catégorie', K.partyLabel, ...(A ? ['Artisan'] : []), 'Détail', 'Montant', 'Statut']];
+    for (const e of repExpenses(r)) { const ch = fcChain(e.catId).map((c) => c.name); rows.push([...(R ? [e.ref || ''] : []), fmtDate(e.date), ch[0] || '', ch[1] || '', ch[2] || '', e.supplier, ...(A ? [artName(e, true)] : []), e.note, n(e.amount), e.rejected ? 'Refusée' : 'À rembourser']); }
+    rows.push([...(R ? [''] : []), '', '', '', '', '', ...(A ? [''] : []), 'TOTAL', n(repTotal(r)), '']);
+    const mi = (A ? 7 : 6) + R;
     const csv = '﻿' + rows.map((x) => x.map((v, i) => (i === mi ? v : q(v))).join(';')).join('\r\n');
     return new File([csv], `releve-${r.number}.csv`, { type: 'text/csv' });
   }
@@ -628,6 +758,22 @@ function makeRecoverSpace(K) {
   Object.assign(ACTIONS, {
     [`${K.key}Exp`]: (d) => farmExpForm(d.id),
     [`${K.key}ExpDel`]: (d) => farmExpDelete(d.id),
+    [`${K.key}ExpLabel`]: (d) => { const e = byId(db[K.exps], d.id); if (e) printLabels([e]); },
+    [`${K.key}ReportLabels`]: (d) => { const r = byId(db[K.reps], d.id); if (r) printLabels(repExpenses(r).filter(fCounted)); },
+    [`${K.key}ReportPrintRc`]: async (d) => {
+      const r = byId(db[K.reps], d.id); if (!r) return;
+      if (ensureRefs()) save();
+      const pages = [];
+      for (const e of repExpenses(r).filter(fCounted)) for (const m of e.receipts || []) {
+        const f = await fileStore.get(m.id).catch(() => null);
+        const head = `<div class="rc-p-head" style="--u:${unitColorOf(e)}"><b>${esc(e.ref || '')}</b><span>${fmtDate(e.date)} · ${esc(moneyTxt(e.amount))} · ${esc(fcPath(e.catId))}${e.supplier ? ` · ${esc(e.supplier)}` : ''}</span></div>`;
+        pages.push(`<div class="p-page rc-page">${head}${!f ? `<p>Justificatif « ${esc(m.name)} » absent sur cet appareil.</p>` : m.type.startsWith('image/') ? `<img src="${URL.createObjectURL(f.blob)}" alt="">` : `<p>PDF joint : « ${esc(m.name)} » — à imprimer séparément.</p>`}</div>`);
+      }
+      if (!pages.length) toast('Aucun justificatif dans ce relevé : impression du relevé seul', 'warn');
+      $('#print').innerHTML = farmReportPrintHtml(r) + pages.join('');
+      await Promise.all([...$('#print').querySelectorAll('img')].map((i) => (i.complete ? 0 : new Promise((res) => { i.onload = i.onerror = res; }))));
+      closeModal(); setTimeout(() => window.print(), 80);
+    },
     [`${K.key}CatEdit`]: (d) => farmCatForm(d.id, d.parent),
     [`${K.key}CatDel`]: (d) => {
       const c = fcById(d.id); if (!c) return;
@@ -762,6 +908,7 @@ function makeRecoverSpace(K) {
     }
     if (pBefore) b.parties = db[K.partyColl].filter((x) => !pBefore.has(x.id)).map((x) => x.id);
     if (aBefore) b.artisans = db[K.artisanColl].filter((x) => !aBefore.has(x.id)).map((x) => x.id);
+    ensureRefs();
     commit();
     return b;
   }
@@ -916,6 +1063,7 @@ function makeRecoverSpace(K) {
     });
   }
   function xlsExport({ inPeriod, unitOk, allUnits }, fname) {
+    if (ensureRefs()) save();
     const exps = db[K.exps].filter((e) => unitOk(e) && inPeriod(e.date)).sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.createdAt || 0) - (b.createdAt || 0));
     const reps = db[K.reps].filter((r) => unitOk(r) && (inPeriod(r.date) || repExpenses(r).some((e) => inPeriod(e.date))));
     const U = allUnits ? [{ h: 'Ferme', t: 's' }] : [];
@@ -924,9 +1072,9 @@ function makeRecoverSpace(K) {
     const sheets = [];
     sheets.push({
       name: 'Dépenses',
-      cols: [{ h: 'Date', t: 'd' }, ...U, { h: 'Catégorie', t: 's' }, { h: 'Sous-catégorie', t: 's' }, { h: 'Sous-sous-catégorie', t: 's' }, { h: K.partyLabel, t: 's' }, ...(A ? [{ h: 'Artisan', t: 's' }, { h: 'Chantier', t: 's' }] : []), { h: 'Description', t: 's' }, { h: 'Payé avec', t: 's' }, { h: 'Statut', t: 's' }, { h: 'Relevé', t: 's' }, { h: 'Montant', t: 'n' }],
-      rows: exps.map((e) => { const ch = fcChain(e.catId).map((c) => c.name); return [e.date, ...uName(e), ch[0] || '(sans catégorie)', ch[1] || '', ch[2] || '', e.supplier || '', ...(A ? [artName(e, true), jobLabel(e)] : []), e.note || '', e.walletId ? walletName(e.walletId) : 'Hors trésorerie', expState(e)[0], fRep(e)?.number || '', round2(num(e.amount))]; }),
-      foot: [`${exps.length} dépense(s)`, ...U.map(() => ''), '', '', '', '', ...(A ? ['', ''] : []), '', '', '', 'Total', round2(sum(exps, (e) => num(e.amount)))],
+      cols: [...(REFS ? [{ h: 'N°', t: 's' }] : []), { h: 'Date', t: 'd' }, ...U, { h: 'Catégorie', t: 's' }, { h: 'Sous-catégorie', t: 's' }, { h: 'Sous-sous-catégorie', t: 's' }, { h: K.partyLabel, t: 's' }, ...(A ? [{ h: 'Artisan', t: 's' }, { h: 'Chantier', t: 's' }] : []), { h: 'Description', t: 's' }, { h: 'Payé avec', t: 's' }, { h: 'Statut', t: 's' }, { h: 'Relevé', t: 's' }, ...(REFS ? [{ h: 'Justificatifs', t: 'n' }] : []), { h: 'Montant', t: 'n' }],
+      rows: exps.map((e) => { const ch = fcChain(e.catId).map((c) => c.name); return [...(REFS ? [e.ref || ''] : []), e.date, ...uName(e), ch[0] || '(sans catégorie)', ch[1] || '', ch[2] || '', e.supplier || '', ...(A ? [artName(e, true), jobLabel(e)] : []), e.note || '', e.walletId ? walletName(e.walletId) : 'Hors trésorerie', expState(e)[0], fRep(e)?.number || '', ...(REFS ? [rcCount(e)] : []), round2(num(e.amount))]; }),
+      foot: [`${exps.length} dépense(s)`, ...(REFS ? [''] : []), ...U.map(() => ''), '', '', '', '', ...(A ? ['', ''] : []), '', '', '', ...(REFS ? [''] : []), 'Total', round2(sum(exps, (e) => num(e.amount)))],
     });
     sheets.push({
       name: 'Relevés',
@@ -998,6 +1146,7 @@ function makeRecoverSpace(K) {
           ${field('Nom de la ferme *', inp('name', u?.name || '', 'required autocomplete="off" placeholder="ex. Ferme de Bouira"'), 'full')}
           ${field(`Remboursée par (${K.payerRole})`, inp('payer', u?.payer || K.payer), 'full')}
           ${field('Note', inp('note', u?.note || '', 'placeholder="ex. lieu, superficie, élevage…"'), 'full')}
+          ${REFS ? field('Préfixe des numéros de dépenses', inp('prefix', u?.prefix || '', `maxlength="6" autocomplete="off" style="text-transform:uppercase" placeholder="${esc(u ? unitPrefix(u) : 'auto')}"`) + `<span class="hint">ex. ${esc(u ? unitPrefix(u) : 'FB')} → ${esc(u ? unitPrefix(u) : 'FB')}-${today().slice(0, 4)}-0001 (vide = automatique ; les numéros déjà donnés ne changent pas)</span>`, 'full') : ''}
           ${field('Couleur', `<div class="swatches">${(() => { const curC = u ? unitColor(u) : UNIT_COLORS.find((c) => !units().some((x) => unitColor(x) === c)) || UNIT_COLORS[units().length % UNIT_COLORS.length]; return [...new Set([...UNIT_COLORS, curC])].map((c) => `<label class="swatch" style="--u:${c}" title="${c}"><input type="radio" name="color" value="${c}" ${c === curC ? 'checked' : ''}><span></span></label>`).join(''); })()}</div>`, 'full')}
           ${u ? `<label class="check"><input type="checkbox" name="active" ${u.active !== false ? 'checked' : ''}> Active</label>` : ''}
         </div>`,
@@ -1006,7 +1155,9 @@ function makeRecoverSpace(K) {
           const name = f.name.trim();
           if (!name) { toast('Le nom est obligatoire', 'bad'); return false; }
           if (units().some((x) => x.id !== id && norm(x.name) === norm(name))) { toast('Cette ferme existe déjà', 'bad'); return false; }
-          const rec = { name, payer: f.payer.trim() || K.payer, note: f.note.trim(), color: /^#[0-9a-f]{6}$/i.test(f.color || '') ? f.color : '', active: u ? f.active === 'on' : true };
+          const prefix = REFS ? String(f.prefix || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6) : '';
+          if (prefix && units().some((x) => x.id !== id && unitPrefix(x) === prefix)) { toast(`Le préfixe ${prefix} est déjà utilisé par une autre ferme`, 'bad'); return false; }
+          const rec = { name, payer: f.payer.trim() || K.payer, note: f.note.trim(), ...(REFS ? { prefix } : {}), color: /^#[0-9a-f]{6}$/i.test(f.color || '') ? f.color : '', active: u ? f.active === 'on' : true };
           if (u && !rec.active && units().filter((x) => x.active !== false && x.id !== u.id).length === 0) { toast('Il faut au moins une ferme active', 'bad'); return false; }
           if (u) { const renamed = u.name !== name; Object.assign(u, rec); if (renamed) for (const e of db[K.exps]) if (e.txId && unitOf(e) === u.id) syncFarmExpTx(e); }
           else { const nu = { id: uid(), createdAt: Date.now(), ...rec }; units().push(nu); setUnit(nu.id); }
@@ -1696,7 +1847,7 @@ function makeRecoverSpace(K) {
 
 makeRecoverSpace({
   key: 'farm', name: 'Ferme', payer: 'IBN AOUF', payerRole: "caissier de l'entreprise", who: 'le caissier', whoTo: 'au caissier',
-  cats_coll: 'farmCats', exps: 'farmExpenses', reps: 'farmReports', catPrefix: 'fc', numPrefix: 'REL', unitColl: 'farms',
+  cats_coll: 'farmCats', exps: 'farmExpenses', reps: 'farmReports', catPrefix: 'fc', numPrefix: 'REL', unitColl: 'farms', refs: true,
   txPrefix: 'Ferme', refundLabel: 'Remboursement ferme', partyLabel: 'Fournisseur / bénéficiaire', notePh: "ex. 20 sacs d'orge, facture n°…",
   L: { exps: 'Dépenses de la ferme', newExp: 'Nouvelle dépense de la ferme', cats: 'Catégories de la ferme', settings: 'Réglages de la ferme', nameField: 'Nom de la ferme', printTitle: 'Relevé de dépenses', object: 'remboursement des dépenses de la ferme avancées' },
 });

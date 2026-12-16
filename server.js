@@ -178,6 +178,7 @@ const STATIC = {
   '/recover.js': 'text/javascript; charset=utf-8',
   '/accounts.js': 'text/javascript; charset=utf-8',
   '/export.js': 'text/javascript; charset=utf-8',
+  '/qr.js': 'text/javascript; charset=utf-8',
   '/config.js': 'text/javascript; charset=utf-8',
   '/sw.js': 'text/javascript; charset=utf-8',
   '/manifest.webmanifest': 'application/manifest+json',
