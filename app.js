@@ -94,6 +94,7 @@ const emptyDb = () => ({
   vehicles: [], vehicleOps: [], trips: [], // espace Logistique (logistique.js) : véhicules, frais, déplacements
   tools: [], // espace Outils (outils.js) : matériel de l'entreprise
   depots: [], scModels: [], scUnits: [], scMoves: [], scSales: [], // espace Stock (scooters.js) : dépôts, modèles, n° de série, transferts, ventes
+  qtItems: [], quotes: [], // espace Devis / Prix (devis.js) : liste de prix, devis clients
   recurrings: [], closings: [], // opérations automatiques et clôtures (tresorerie.js)
   seq: { sale: 0, purchase: 0, retSale: 0, retPurchase: 0 },
 });
@@ -1303,7 +1304,7 @@ function walletForm(id) {
    ou « server » (serveur ReSale, server.js). */
 const CFG = window.RESALE_CONFIG || {};
 const SYNC_KEY = 'resale-sync-v1';
-const COLLS = ['products', 'suppliers', 'clients', 'wallets', 'purchases', 'sales', 'transactions', 'adjustments', 'expenseCats', 'users', 'employees', 'staffOps', 'farms', 'farmCats', 'farmExpenses', 'farmReports', 'zakatCats', 'zakatExpenses', 'zakatReports', 'zakatParties', 'zakatArtisans', 'zakatJobs', 'vehicles', 'vehicleOps', 'trips', 'tools', 'recurrings', 'closings', 'depots', 'scModels', 'scUnits', 'scMoves', 'scSales'];
+const COLLS = ['products', 'suppliers', 'clients', 'wallets', 'purchases', 'sales', 'transactions', 'adjustments', 'expenseCats', 'users', 'employees', 'staffOps', 'farms', 'farmCats', 'farmExpenses', 'farmReports', 'zakatCats', 'zakatExpenses', 'zakatReports', 'zakatParties', 'zakatArtisans', 'zakatJobs', 'vehicles', 'vehicleOps', 'trips', 'tools', 'recurrings', 'closings', 'depots', 'scModels', 'scUnits', 'scMoves', 'scSales', 'qtItems', 'quotes'];
 const syncDefault = () => ({ mode: '', url: '', token: '', user: '', rev: 0, dbId: '', fileId: '', driveVersion: '', pending: {}, shadow: {}, lastSync: 0 });
 function loadSync() {
   try {
