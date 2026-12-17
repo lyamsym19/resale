@@ -96,6 +96,10 @@ const emptyDb = () => ({
   depots: [], scModels: [], scUnits: [], scMoves: [], scSales: [], // espace Stock (scooters.js) : dépôts, modèles, n° de série, transferts, ventes
   qtItems: [], quotes: [], // espace Devis / Prix (devis.js) : liste de prix, devis clients
   recurrings: [], closings: [], // opérations automatiques et clôtures (tresorerie.js)
+  // espace « Resale 02 » (resale2.js) : copie indépendante des données de ReSale (compteurs dans seq.r2_*)
+  r2_products: [], r2_suppliers: [], r2_clients: [], r2_purchases: [], r2_sales: [], r2_transactions: [], r2_adjustments: [],
+  r2_wallets: [{ id: 'w-main', name: 'Caisse principale', type: 'cash', initial: 0 }],
+  r2_expenseCats: structuredClone(DEFAULT_EXPENSE_CATS), r2_recurrings: [], r2_closings: [],
   seq: { sale: 0, purchase: 0, retSale: 0, retPurchase: 0 },
 });
 function loadDb() {
@@ -1304,7 +1308,7 @@ function walletForm(id) {
    ou « server » (serveur ReSale, server.js). */
 const CFG = window.RESALE_CONFIG || {};
 const SYNC_KEY = 'resale-sync-v1';
-const COLLS = ['products', 'suppliers', 'clients', 'wallets', 'purchases', 'sales', 'transactions', 'adjustments', 'expenseCats', 'users', 'employees', 'staffOps', 'farms', 'farmCats', 'farmExpenses', 'farmReports', 'zakatCats', 'zakatExpenses', 'zakatReports', 'zakatParties', 'zakatArtisans', 'zakatJobs', 'vehicles', 'vehicleOps', 'trips', 'tools', 'recurrings', 'closings', 'depots', 'scModels', 'scUnits', 'scMoves', 'scSales', 'qtItems', 'quotes'];
+const COLLS = ['products', 'suppliers', 'clients', 'wallets', 'purchases', 'sales', 'transactions', 'adjustments', 'expenseCats', 'users', 'employees', 'staffOps', 'farms', 'farmCats', 'farmExpenses', 'farmReports', 'zakatCats', 'zakatExpenses', 'zakatReports', 'zakatParties', 'zakatArtisans', 'zakatJobs', 'vehicles', 'vehicleOps', 'trips', 'tools', 'recurrings', 'closings', 'depots', 'scModels', 'scUnits', 'scMoves', 'scSales', 'qtItems', 'quotes', 'r2_products', 'r2_suppliers', 'r2_clients', 'r2_wallets', 'r2_purchases', 'r2_sales', 'r2_transactions', 'r2_adjustments', 'r2_expenseCats', 'r2_recurrings', 'r2_closings'];
 const syncDefault = () => ({ mode: '', url: '', token: '', user: '', rev: 0, dbId: '', fileId: '', driveVersion: '', pending: {}, shadow: {}, lastSync: 0 });
 function loadSync() {
   try {

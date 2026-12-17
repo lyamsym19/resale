@@ -1,6 +1,6 @@
 // Network-first service worker: always fresh when online, works offline from cache.
-const CACHE = 'resale-v46';
-const ASSETS = ['./', './index.html', './styles.css', './app.js', './import.js', './extras.js', './returns.js', './bulk.js', './sections.js', './recover.js', './accounts.js', './export.js', './expio.js', './logistique.js', './outils.js', './tresorerie.js', './scooters.js', './devis.js', './qr.js', './config.js', './i18n.js', './i18n-ar.js', './manifest.webmanifest', './icon.svg'];
+const CACHE = 'resale-v47';
+const ASSETS = ['./', './index.html', './styles.css', './app.js', './import.js', './extras.js', './returns.js', './bulk.js', './sections.js', './recover.js', './accounts.js', './export.js', './expio.js', './logistique.js', './outils.js', './tresorerie.js', './scooters.js', './devis.js', './resale2.js', './qr.js', './config.js', './i18n.js', './i18n-ar.js', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)));

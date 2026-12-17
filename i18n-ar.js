@@ -2776,5 +2776,6 @@ const AR_DICT = {
 "« {1} » en double dans le fichier : ignoré": "« {1} » مكرر في الملف: تم تجاهله",
 "· {1} % pro": "· {1} % مهني",
 "· pro {1}": "· مهني {1}",
-"→ vente {1}": "← بيع {1}"
+"→ vente {1}": "← بيع {1}",
+"Les données de démonstration ne sont disponibles que dans ReSale": "بيانات العرض التجريبي متوفرة فقط في ReSale"
 };

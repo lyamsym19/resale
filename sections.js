@@ -47,14 +47,16 @@ const userCanUser = (u, sec) => !u || u.role === 'admin' || (u.access ? !!u.acce
 const userCan = (sec) => typeof usersOn !== 'function' || !usersOn() || userCanUser(currentUser, sec);
 const allowedSections = () => SECTION_KEYS.filter(userCan);
 
-let activeSection = sessionStorage.getItem('resale-section') || 'resale';
+const BOOT_SECTION = sessionStorage.getItem('resale-section') || ''; // espace au rechargement (certains espaces sont déclarés dans des fichiers chargés plus tard)
+let activeSection = BOOT_SECTION || 'resale';
 let chromeSection = '';
 function setSection(sec) {
   if (sec) { activeSection = sec; sessionStorage.setItem('resale-section', sec); }
   const key = `${activeSection}|${allowedSections().join(',')}`;
   if (chromeSection === key) return;
-  chromeSection = key;
-  const S = SECTIONS[activeSection];
+  // espace pas encore déclaré (fichier chargé plus tard) : affichage provisoire de ReSale, reconstruit ensuite
+  const S = SECTIONS[activeSection] || SECTIONS.resale;
+  chromeSection = SECTIONS[activeSection] ? key : '';
   const multi = allowedSections().length > 1;
   NAV.splice(0, NAV.length, ...(multi ? [['home', 'Espaces', 'grid']] : []), ...S.nav);
   BOTTOM.splice(0, BOTTOM.length, ...S.bottom);
