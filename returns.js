@@ -93,6 +93,7 @@ function returnForm(kind, docId) {
         const short = lines.filter((l) => l.qty > (sm[l.productId] ?? 0) + EPS).map((l) => `• ${byId(db.products, l.productId)?.name} (en stock : ${qty(sm[l.productId] ?? 0)})`);
         if (short.length && !confirm(`Stock insuffisant pour ce retour :\n${short.join('\n')}\n\nEnregistrer quand même ?`)) return false;
       }
+      if (periodLocked(f.date || today())) return false;
       const r = { id: uid(), number: nextReturnNumber(kind), createdAt: Date.now(), date: f.date || today(), lines, note: f.note };
       const refund = round2(num(f.refund));
       if (refund > retTotal(r) + EPS) { toast('Le remboursement dépasse le montant du retour', 'bad'); return false; }

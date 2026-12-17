@@ -334,6 +334,7 @@ function expenseForm(id, preset = {}) {
       if (amount <= 0) { toast('Montant invalide', 'bad'); return false; }
       if (!f.expCat) { toast('Choisissez une catégorie', 'bad'); return false; }
       if (!f.walletId) { toast('Choisissez un portefeuille', 'bad'); return false; }
+      if (periodLocked(f.date || today())) return false;
       const rec = { date: f.date || today(), walletId: f.walletId, amount: round2(amount), note: f.note, expCat: f.expCat, expSub: f.expSub || '', category: expenseLabel(f.expCat, f.expSub) };
       if (t) Object.assign(t, rec); else addTx({ type: 'out', ...rec });
       commit(); toast('Dépense enregistrée');

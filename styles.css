@@ -911,3 +911,10 @@ a.art-show{grid-column:1/-1}
 /* Logistique : plaque d'immatriculation */
 .plate { display: inline-block; font: 600 12px/1.3 ui-monospace, Consolas, monospace; padding: 1px 6px; border: 1.5px solid var(--border); border-radius: 5px; margin-inline-start: 4px; letter-spacing: .03em; vertical-align: 1px; }
 .f-paid.form-grid { padding: 0; }
+
+/* Opérations automatiques / clôtures (tresorerie.js) */
+.input-suffix { display:flex; gap:8px; align-items:center }
+.input-suffix input { flex:1; min-width:0 }
+.closed-note { margin:4px 0 10px }
+.closed-note .ic { vertical-align:-3px }
+.field[hidden] { display:none !important }

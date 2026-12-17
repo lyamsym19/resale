@@ -93,6 +93,7 @@ const emptyDb = () => ({
   employees: [], staffOps: [], // espace Personnel (sections.js) : employés, salaires, avances, paiements
   vehicles: [], vehicleOps: [], trips: [], // espace Logistique (logistique.js) : véhicules, frais, déplacements
   tools: [], // espace Outils (outils.js) : matériel de l'entreprise
+  recurrings: [], closings: [], // opérations automatiques et clôtures (tresorerie.js)
   seq: { sale: 0, purchase: 0, retSale: 0, retPurchase: 0 },
 });
 function loadDb() {
@@ -147,6 +148,11 @@ function docStatus(kind, d) {
   if (p > EPS) return ['Partiel', 'warn', 'partial'];
   return ['Non payé', 'bad', 'unpaid'];
 }
+// Clôture (tresorerie.js) : achats / ventes soldés et mouvements jusqu'à cette date passent en lecture seule
+const closedUntil = () => (db.closings || []).reduce((m, c) => (c.date > m ? c.date : m), '');
+const txClosed = (t) => { const c = closedUntil(); return !!c && !!t?.date && t.date <= c; };
+const docClosed = (kind, d) => { const c = closedUntil(); return !!c && !!d?.date && d.date <= c && docStatus(kind, d)[2] === 'paid'; };
+function periodLocked(date) { const c = closedUntil(); if (c && date && date <= c) { toast(`Période clôturée jusqu'au ${fmtDate(c)} : choisissez une date postérieure`, 'bad'); return true; } return false; }
 const docMargin = (d) => sum(d.lines, (l) => (num(l.price) - num(l.cost)) * num(l.qty)) - num(d.discount) - sum(d.returns || [], retMargin);
 function stockMap(excludeDocId) {
   const m = {};
@@ -725,10 +731,12 @@ function viewDocs(kind) {
       <select data-filter="ds.${kind}">${opts([['', 'Tous les statuts'], ['unpaid', 'Non payé'], ['partial', 'Partiel'], ['paid', 'Payé'], ['open', 'Non soldé']], ui.ds[kind])}</select>
       <input type="month" data-filter="dm.${kind}" value="${esc(ui.dm[kind])}" title="Mois">
     </div>
+    ${typeof closedNote === 'function' ? closedNote(kind) : ''}
     <div id="list"></div>`;
   const list = () => {
     const q = norm(ui.dq[kind]), st = ui.ds[kind], mo = ui.dm[kind];
     const rows = db[K.coll].filter((d) => {
+      if (docClosed(kind, d)) return false;
       if (mo && !d.date.startsWith(mo)) return false;
       if (st) { const s = docStatus(kind, d)[2]; if (st === 'open' ? s === 'paid' : s !== st) return false; }
       if (q) { const hay = `${d.number} ${docPartyName(kind, d)} ${d.note} ${d.lines.map((l) => byId(db.products, l.productId)?.name).join(' ')}`; if (!norm(hay).includes(q)) return false; }
@@ -736,7 +744,7 @@ function viewDocs(kind) {
     }).sort(sortDesc);
     const S = dsel?.kind === kind ? dsel.set : null;
     docRowsVisible = rows.map((d) => d.id);
-    if (!db[K.coll].length) return empty(kind === 'sale' ? 'cart' : 'truck', `Aucun${K.fem ? 'e' : ''} ${K.label.toLowerCase()} enregistré${K.fem ? 'e' : ''}.`, `<button class="btn primary" data-action="newDoc" data-kind="${kind}">${icon('plus')} Nouve${K.fem ? 'lle' : 'l'} ${K.label.toLowerCase()}</button>`);
+    if (!db[K.coll].some((d) => !docClosed(kind, d))) return empty(kind === 'sale' ? 'cart' : 'truck', `Aucun${K.fem ? 'e' : ''} ${K.label.toLowerCase()} enregistré${K.fem ? 'e' : ''}.`, `<button class="btn primary" data-action="newDoc" data-kind="${kind}">${icon('plus')} Nouve${K.fem ? 'lle' : 'l'} ${K.label.toLowerCase()}</button>`);
     if (!rows.length) return empty('eye', 'Aucun résultat pour ces filtres.');
     let T = 0, P = 0;
     const trs = rows.map((d) => {
@@ -895,6 +903,7 @@ function docForm(kind, id, preset = {}) {
           .map((l) => `• ${byId(db.products, l.productId).name} : ${l.price <= 0 ? 'vendu à 0' : `vendu ${moneyTxt(l.price)}, acheté ${moneyTxt(l.cost)}`} (perte ${moneyTxt((num(l.cost) - l.price) * l.qty)})`);
         if (low.length && !confirm(`⚠ Attention : prix de vente nul ou inférieur au prix d'achat\n\n${low.join('\n')}\n\nEnregistrer quand même ?`)) return false;
       }
+      if (periodLocked(f.date || today())) return false;
       const rec = { date: f.date || today(), partyId: f.partyId, lines, discount: num(f.discount), note: f.note };
       const total = docTotal(rec), pay = num(f.payAmount);
       if (pay > total + EPS) { toast('Le montant payé dépasse le total', 'bad'); return false; }
@@ -919,10 +928,10 @@ function docForm(kind, id, preset = {}) {
 function docView(kind, id) {
   const K = KIND[kind], d = byId(db[K.coll], id); if (!d) return;
   const t = docTotal(d), p = docPaid(kind, d), [s, c] = docStatus(kind, d);
-  const pays = docTxs(kind, d).sort(sortAsc);
+  const pays = docTxs(kind, d).sort(sortAsc), locked = docClosed(kind, d);
   openModal({
     title: `${K.label} ${d.number}`, wide: true, readOnly: true,
-    body: `<div class="doc-head">
+    body: `${locked ? `<p class="hint">${icon('lock')} Document clôturé (période close jusqu'au ${fmtDate(closedUntil())}) : lecture seule.</p>` : ''}<div class="doc-head">
         <div><span>Date</span>${fmtDate(d.date)}</div>
         <div><span>${PARTY[K.party].label}</span>${d.partyId ? `<a href="#/${PARTY[K.party].route}/${d.partyId}" data-close>${esc(docPartyName(kind, d))}</a>` : esc(K.noParty)}</div>
         <div><span>Statut</span><span class="badge ${c}">${s}</span></div>
@@ -938,10 +947,10 @@ function docView(kind, id) {
         ${kind === 'sale' ? `<div class="muted small"><span>Marge brute</span><span>${money(docMargin(d))}</span></div>` : ''}
       </div>
       <h3 style="margin-top:16px">Paiements</h3>
-      ${pays.length ? `<div class="list">${pays.map((x) => `<div class="list-item"><span class="grow">${fmtDate(x.date)} · ${esc(byId(db.wallets, x.walletId)?.name || '?')}${x.note ? ` <span class="muted small">— ${esc(x.note)}</span>` : ''}</span><span class="num">${money(x.amount)}</span>${btnI('deleteTx', 'trash', 'Supprimer le paiement', `data-id="${x.id}" data-reopen="${kind}:${d.id}"`, 'danger')}</div>`).join('')}</div>` : '<p class="muted small">Aucun paiement enregistré.</p>'}
+      ${pays.length ? `<div class="list">${pays.map((x) => `<div class="list-item"><span class="grow">${fmtDate(x.date)} · ${esc(byId(db.wallets, x.walletId)?.name || '?')}${x.note ? ` <span class="muted small">— ${esc(x.note)}</span>` : ''}</span><span class="num">${money(x.amount)}</span>${txClosed(x) ? '' : btnI('deleteTx', 'trash', 'Supprimer le paiement', `data-id="${x.id}" data-reopen="${kind}:${d.id}"`, 'danger')}</div>`).join('')}</div>` : '<p class="muted small">Aucun paiement enregistré.</p>'}
       ${d.note ? `<h3 style="margin-top:16px">Note</h3><p>${esc(d.note)}</p>` : ''}
       ${docReturnsHtml(kind, d)}`,
-    footExtra: `<button type="button" class="btn" data-action="newReturn" data-kind="${kind}" data-id="${d.id}">${icon('undo')} Retour</button>${t - p > EPS ? `<button type="button" class="btn primary" data-action="payDoc" data-kind="${kind}" data-id="${d.id}">${icon('pay')} Paiement</button>` : ''}
+    footExtra: locked ? `<button type="button" class="btn" data-action="printDoc" data-kind="${kind}" data-id="${d.id}">${icon('print')} Imprimer</button>` : `<button type="button" class="btn" data-action="newReturn" data-kind="${kind}" data-id="${d.id}">${icon('undo')} Retour</button>${t - p > EPS ? `<button type="button" class="btn primary" data-action="payDoc" data-kind="${kind}" data-id="${d.id}">${icon('pay')} Paiement</button>` : ''}
       <button type="button" class="btn" data-action="printDoc" data-kind="${kind}" data-id="${d.id}">${icon('print')} Imprimer</button>
       <button type="button" class="btn" data-action="editDoc" data-kind="${kind}" data-id="${d.id}">${icon('edit')} Modifier</button>`,
   });
@@ -964,6 +973,7 @@ function payDocForm(kind, id) {
       const a = num(f.amount);
       if (a <= 0) { toast('Montant invalide', 'bad'); return false; }
       if (a > rest + EPS && !confirm(`Le montant dépasse le reste à payer (${moneyTxt(rest)}). Continuer ?`)) return false;
+      if (periodLocked(f.date)) return false;
       addTx({ date: f.date, type: K.txType, walletId: f.walletId, amount: a, category: K.label, partyType: d.partyId ? K.party : '', partyId: d.partyId, docType: kind, docId: d.id, note: f.note });
       commit(); toast('Paiement enregistré');
     },
@@ -1129,6 +1139,7 @@ function payPartyForm(type, id) {
     onSubmit(f) {
       let a = num(f.amount);
       if (a <= 0) { toast('Montant invalide', 'bad'); return false; }
+      if (periodLocked(f.date)) return false;
       const base = { date: f.date, type: P.reduceTx, walletId: f.walletId, partyType: type, partyId: id, note: f.note };
       if (f.allocate) {
         for (const d of open) {
@@ -1172,10 +1183,12 @@ function viewTreasury() {
       <input type="date" data-filter="tf" value="${esc(ui.tf)}" title="Du">
       <input type="date" data-filter="tto" value="${esc(ui.tto)}" title="Au">
     </div>
+    ${typeof closedNote === 'function' ? closedNote('tx') : ''}
     <div id="list"></div>`;
   const list = () => {
     const q = norm(ui.tq);
     const rows = db.transactions.filter((t) => {
+      if (txClosed(t)) return false;
       if (ui.tw && t.walletId !== ui.tw && t.toWalletId !== ui.tw) return false;
       if (ui.tt && t.type !== ui.tt) return false;
       if (ui.tf && t.date < ui.tf) return false;
@@ -1183,7 +1196,7 @@ function viewTreasury() {
       if (q && !norm(`${t.category} ${txLabel(t)} ${t.partyType ? partyName(t.partyType, t.partyId) : ''} ${txWalletLabel(t)}`).includes(q)) return false;
       return true;
     }).sort(sortDesc);
-    if (!db.transactions.length) return empty('wallet', 'Aucun mouvement de trésorerie.');
+    if (!db.transactions.some((t) => !txClosed(t))) return empty('wallet', 'Aucun mouvement de trésorerie.');
     if (!rows.length) return empty('eye', 'Aucun résultat pour ces filtres.');
     // Pour les transferts, le sens dépend du portefeuille filtré
     const signed = (t) => t.type === 'in' ? num(t.amount) : t.type === 'out' ? -num(t.amount) : ui.tw ? (t.toWalletId === ui.tw ? num(t.amount) : -num(t.amount)) : 0;
@@ -1243,6 +1256,7 @@ function txForm(type, id, preset = {}) {
       const amount = num(f.amount);
       if (amount <= 0) { toast('Montant invalide', 'bad'); return false; }
       if (!f.walletId) { toast('Choisissez un portefeuille', 'bad'); return false; }
+      if (periodLocked(f.date || today())) return false;
       const rec = { date: f.date || today(), walletId: f.walletId, amount: round2(amount), note: f.note };
       if (type === 'transfer') {
         if (f.walletId === f.toWalletId) { toast('Choisissez deux portefeuilles différents', 'bad'); return false; }
@@ -1288,7 +1302,7 @@ function walletForm(id) {
    ou « server » (serveur ReSale, server.js). */
 const CFG = window.RESALE_CONFIG || {};
 const SYNC_KEY = 'resale-sync-v1';
-const COLLS = ['products', 'suppliers', 'clients', 'wallets', 'purchases', 'sales', 'transactions', 'adjustments', 'expenseCats', 'users', 'employees', 'staffOps', 'farms', 'farmCats', 'farmExpenses', 'farmReports', 'zakatCats', 'zakatExpenses', 'zakatReports', 'zakatParties', 'zakatArtisans', 'zakatJobs', 'vehicles', 'vehicleOps', 'trips', 'tools'];
+const COLLS = ['products', 'suppliers', 'clients', 'wallets', 'purchases', 'sales', 'transactions', 'adjustments', 'expenseCats', 'users', 'employees', 'staffOps', 'farms', 'farmCats', 'farmExpenses', 'farmReports', 'zakatCats', 'zakatExpenses', 'zakatReports', 'zakatParties', 'zakatArtisans', 'zakatJobs', 'vehicles', 'vehicleOps', 'trips', 'tools', 'recurrings', 'closings'];
 const syncDefault = () => ({ mode: '', url: '', token: '', user: '', rev: 0, dbId: '', fileId: '', driveVersion: '', pending: {}, shadow: {}, lastSync: 0 });
 function loadSync() {
   try {
