@@ -182,6 +182,7 @@ const STATIC = {
   '/logistique.js': 'text/javascript; charset=utf-8',
   '/outils.js': 'text/javascript; charset=utf-8',
   '/tresorerie.js': 'text/javascript; charset=utf-8',
+  '/scooters.js': 'text/javascript; charset=utf-8',
   '/qr.js': 'text/javascript; charset=utf-8',
   '/config.js': 'text/javascript; charset=utf-8',
   '/i18n.js': 'text/javascript; charset=utf-8',
